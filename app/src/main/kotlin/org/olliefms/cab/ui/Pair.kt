@@ -31,13 +31,14 @@ import org.olliefms.cab.core.PairingLink
  *
  * @param camera shows the camera and reads codes; null without leave to use it
  * @param allowCamera asks for that leave; null on a tablet without a camera
+ * @param known the server's address, when the company's device manager gave it
  */
 @Composable
-fun PairScreen(busy: Boolean, problem: String?, camera: (@Composable (Modifier) -> Unit)?, allowCamera: (() -> Unit)?, pair: (PairingLink) -> Unit) {
+fun PairScreen(busy: Boolean, problem: String?, camera: (@Composable (Modifier) -> Unit)?, allowCamera: (() -> Unit)?, known: String = "", pair: (PairingLink) -> Unit) {
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
     var typing by rememberSaveable { mutableStateOf(false) }
-    var server by rememberSaveable { mutableStateOf("") }
+    var server by rememberSaveable(known) { mutableStateOf(known) }
     var code by rememberSaveable { mutableStateOf("") }
     val byHand = typing || camera == null && allowCamera == null
     val say: @Composable () -> Unit = {

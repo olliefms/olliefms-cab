@@ -12,7 +12,7 @@ The drivers' phone app and the [office app](https://github.com/olliefms/olliefms
 are separate.
 
 **Status:** early. It pairs, sends location in the background and shows the
-trip, but has not run in a truck yet. It needs an olliefms-server with
+trip, and is on trial on one tablet. It needs an olliefms-server with
 pairing codes: update the server before the tablets. There is no download yet: [build it](CONTRIBUTING.md).
 
 ## Setting up a tablet
@@ -31,13 +31,17 @@ Android 10 or newer, with GPS. The server must have an `https` address.
 Some makers stop background apps in settings of their own. On Samsung tablets,
 also add OllieFMS Cab under Battery, Never auto sleeping apps.
 
+A driver can uninstall or stop any app on an ordinary tablet. To prevent it, use
+[company-managed tablets](docs/managed-tablets.md).
+
 What the tablet shows, and how often it sends location off its charger, are set
 in OllieFMS for the whole company or for one truck. Points and entries made
 without signal are kept on the tablet and sent later, with their own times.
 
 Changes made in the office reach the tablet within seconds while it is on power
 or on screen, and within 5 minutes otherwise, or up to 30 when it is on
-battery. If your reverse proxy buffers answers, let `/v1/me/changes/stream` through as you do `/v1/events/stream`.
+battery. If your reverse proxy buffers answers, let `/v1/me/changes/stream`
+through as you do `/v1/events/stream`.
 
 The tablet shows the company's logo and uses its main color for its main
 buttons, lighter or darker where it would be hard to see. Set both in OllieFMS.

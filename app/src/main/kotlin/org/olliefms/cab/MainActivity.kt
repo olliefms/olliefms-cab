@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.RestrictionsManager
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
@@ -81,6 +82,8 @@ class MainActivity : ComponentActivity() {
     private val needs = mutableStateOf<List<Need>>(emptyList())
     private val later = mutableStateOf<Set<Need>>(emptySet())
     private val camera = mutableStateOf(false)
+    // The server, where the company's device manager says which.
+    private val managed = mutableStateOf("")
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val company by lazy {
@@ -133,6 +136,7 @@ class MainActivity : ComponentActivity() {
     // What Android still has to be asked for, and the service started once it may run.
     private fun look() {
         camera.value = has(Manifest.permission.CAMERA)
+        managed.value = getSystemService(RestrictionsManager::class.java).applicationRestrictions?.getString("server").orEmpty()
         needs.value = listOfNotNull(
             Need.LOCATION.takeUnless { CabService.allowed(this) },
             Need.ALWAYS.takeUnless { has(Manifest.permission.ACCESS_BACKGROUND_LOCATION) },
@@ -241,6 +245,7 @@ class MainActivity : ComponentActivity() {
                 }
             } else null,
             if (packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) ({ ask(arrayOf(Manifest.permission.CAMERA)) }) else null,
+            managed.value,
             pair,
         )
     }

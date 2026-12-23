@@ -699,6 +699,12 @@ class ScreensTest {
     }
 
     @Test
+    fun `a managed tablet knows its server`() {
+        show { PairScreen(false, null, null, null, "fms.example.com") { did += it } }
+        compose.onNodeWithText("fms.example.com").assertExists()
+    }
+
+    @Test
     fun `the camera is asked for only to scan`() {
         show { PairScreen(false, null, null, { did += "camera" }) { did += it } }
         assertTrue(did.isEmpty())

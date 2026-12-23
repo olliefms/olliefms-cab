@@ -26,6 +26,8 @@ The design record, with the reasons, is https://claude.ai/artifact/RSjKocoLeyRxF
   - `Tls.kt`: post-quantum key exchange, from Conscrypt. Every connection goes through `CabApp.http`, which has it.
   - `ui/`: the screens, in Compose. `Theme.kt` has every colour, and scales each screen from one of two boards
     (1280 by 800, or 420 by 800 for a split screen). Sizes in the screens are the board's.
+- `manager/`: stands in for a company's device manager in `scripts/test-managed.sh`, which CI runs on virtual tablets. Never
+  shipped. Its policy is the one in `docs/managed-tablets.md`: change both together.
 - `sdk-version`: the commit of olliefms-sdk this builds against. `scripts/get-sdk.sh` puts its source in `.sdk/`.
 
 ## Rules

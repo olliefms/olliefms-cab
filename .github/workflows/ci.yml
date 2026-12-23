@@ -50,7 +50,7 @@ jobs:
           java-version: 21
           cache: gradle
       - run: scripts/get-sdk.sh
-      - run: ./gradlew -I scripts/mirror.init.gradle.kts :app:assembleDebug :app:assembleDebugAndroidTest
+      - run: ./gradlew -I scripts/mirror.init.gradle.kts :app:assembleDebug :app:assembleDebugAndroidTest :manager:assembleDebug
       - name: Let the virtual tablet use the machine's own speed
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -63,7 +63,9 @@ jobs:
           arch: x86_64
           profile: pixel_tablet
           disable-animations: true
-          script: ./gradlew -I scripts/mirror.init.gradle.kts :app:connectedDebugAndroidTest
+          script: |
+            ./gradlew -I scripts/mirror.init.gradle.kts :app:connectedDebugAndroidTest
+            scripts/test-managed.sh
       - name: Say what failed
         if: failure()
         run: grep -rh -A 25 "<failure" app/build/outputs/androidTest-results || true
