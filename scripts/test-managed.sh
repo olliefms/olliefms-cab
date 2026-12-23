@@ -45,6 +45,20 @@ adb shell am instrument -w -e class "$CAB.RealAndroidTest#pairsKeepsItsSecretRea
   $CAB.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/paired.txt
 grep -q "OK (1 test)" /tmp/paired.txt || fail "could not pair"
 
+if [ "$SDK" -ge 30 ]; then
+  say "Without location all the time, an update asks the driver to open the app"
+  adb shell pm grant $CAB android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+  adb shell pm grant $CAB android.permission.ACCESS_FINE_LOCATION
+  adb shell pm revoke $CAB android.permission.ACCESS_BACKGROUND_LOCATION
+  adb shell input keyevent KEYCODE_HOME
+  adb install -r $APK/debug/app-debug.apk
+  asked() { adb shell dumpsys notification --noredact | tr -d '\r' | grep -q "Location stopped"; }
+  for _ in $(seq 15); do asked && break; sleep 2; done
+  asked || fail "nobody was asked to open the app"
+  adb shell am start -W -n $CAB/.MainActivity
+  wait_running 15 || fail "location did not start when the app was opened"
+fi
+
 say "Applying the company's policy"
 adb shell am broadcast -n $MANAGER/.Apply | tee /tmp/policy.txt
 grep -q "uninstallBlocked=true" /tmp/policy.txt || fail "uninstalling is not blocked"

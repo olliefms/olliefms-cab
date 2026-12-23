@@ -147,9 +147,14 @@ class CabService : Service() {
             // Location was taken away, or Android will not have it from here now.
             // The next waking, or the app being opened, tries again.
             Log.w("Cab", "Location cannot start", e)
+            sees = false
+            askToOpen(this)
             stopSelf()
             return START_NOT_STICKY
         }
+        // Allowed only while the app is in use, a service started from behind other apps runs but gets no location.
+        sees = sees || app.onScreen.value || always(this)
+        if (sees) getSystemService(NotificationManager::class.java).cancel(OPEN) else askToOpen(this)
         // The permission may have changed since the last start.
         sensing = null
         sense()
@@ -308,6 +313,7 @@ class CabService : Service() {
             .build()
 
     override fun onDestroy() {
+        sees = false
         try {
             LocationManagerCompat.removeUpdates(getSystemService(LocationManager::class.java), listener)
         } catch (e: SecurityException) {
@@ -330,20 +336,50 @@ class CabService : Service() {
         // The reporter gathers points for 30 seconds, and then they have to go.
         private const val SEND_MILLIS = 60_000L
         private const val NOTE = 1
+        private const val OPEN = 2
+        private const val OPEN_CHANNEL = "stopped"
         private const val MPH = 2.2369363
 
         fun allowed(context: Context): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+        /** Whether it runs and Android gives it the location. */
+        @Volatile
+        var sees = false
+            private set
+
+        // Before Android 11 a location service may see wherever it was started from.
+        private fun always(context: Context): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+        /** Says that nothing is sent until somebody opens the app, which a tap on it does. */
+        private fun askToOpen(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(NotificationChannel(OPEN_CHANNEL, context.getString(R.string.stopped), NotificationManager.IMPORTANCE_HIGH))
+            manager.notify(
+                OPEN,
+                NotificationCompat.Builder(context, OPEN_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_truck)
+                    .setContentTitle(context.getString(R.string.stopped))
+                    .setContentText(context.getString(R.string.open_to_send))
+                    .setOnlyAlertOnce(true)
+                    .setContentIntent(PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+                    .build(),
+            )
+        }
+
         /** Starts it, or does nothing where it may not run yet. Harmless when it already runs. */
         fun start(context: Context) {
-            if (!allowed(context) || !(context.applicationContext as CabApp).mayBePaired()) return
+            if (!(context.applicationContext as CabApp).mayBePaired()) return
+            // While the app is open, it asks for this itself.
+            if (!allowed(context)) return if ((context.applicationContext as CabApp).onScreen.value) Unit else askToOpen(context)
             try {
                 ContextCompat.startForegroundService(context, Intent(context, CabService::class.java))
             } catch (e: RuntimeException) {
                 // Android 12 and later refuse this from the background, unless the
                 // battery exemption was given. Opening the app starts it.
                 Log.w("Cab", "Location cannot start from here", e)
+                if (!sees) askToOpen(context)
             }
         }
     }

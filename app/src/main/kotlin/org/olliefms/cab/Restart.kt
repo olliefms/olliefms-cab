@@ -7,12 +7,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 
-/** Starts location again after a reboot, an update, or Android closing the app. */
+/** Starts location again after a reboot, an update, or Android closing the app. Where it cannot, the driver is told to open the app. */
 class Restart : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, WATCH)) return
         if (!(context.applicationContext as CabApp).mayBePaired()) return
-        CabService.start(context)
+        if (!CabService.sees) CabService.start(context)
         watch(context)
     }
 
