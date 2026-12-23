@@ -1,6 +1,7 @@
 package org.olliefms.cab.ui
 
 import android.os.SystemClock
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
@@ -26,14 +28,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import java.io.File
 import java.time.Instant
 import org.olliefms.cab.core.Action
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.CallStatus
+import org.olliefms.cab.core.Standing
 import org.olliefms.cab.core.TabletChoices
 import org.olliefms.cab.core.PaperPage
 import org.olliefms.cab.core.Tip
@@ -45,8 +55,10 @@ import org.olliefms.cab.core.details
 import org.olliefms.cab.core.eta
 import org.olliefms.cab.core.etaAt
 import org.olliefms.cab.core.handling
+import org.olliefms.cab.core.idle
 import org.olliefms.cab.core.kind
 import org.olliefms.cab.core.lateBy
+import org.olliefms.cab.core.leftAt
 import org.olliefms.cab.core.moveEta
 import org.olliefms.cab.core.place
 import org.olliefms.cab.core.stamp
@@ -101,7 +113,7 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
                     tab == Tab.TRAILER -> TrailerPage(state, doing)
                     tab == Tab.HOURS -> HoursPage(state, now, doing)
                     tab == Tab.PERMITS -> PapersPage(state, now, doing)
-                    trip == null -> Words("No trip", if (narrow) 56 else 72)
+                    trip == null -> Words(state.idle(), if (narrow) 48 else 64, lines = 6)
                     tab == Tab.TRIP -> TripPage(state, trip, now, doing)
                     else -> CallPage(trip, trip.ahead?.let { state.eta(it, now, driving = false) }, now) { status, reason, eta ->
                         doing.checkCall(trip, status, reason, eta)
@@ -137,25 +149,41 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
 
 @Composable
 private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing) {
-    val stop = trip.current ?: return
-    if (LocalNarrow.current) return StopPage(trip, stop, state.eta(stop, now, driving = false), state.milesTo(stop, now), state.tipsAt(stop, now), now, doing, Modifier.fillMaxSize())
+    val current = trip.current ?: return
+    // Any stop can be looked at. The current one shows again when the truck goes on, or when the
+    // app was out of sight: a drive behind a GPS app may lie between.
+    var picked by remember(current.id) { mutableStateOf(current.id) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { picked = current.id }
+    // The list moves under the finger: the second tap of two must not pick another stop.
+    val once = rememberOnce(400)
+    val stop = trip.stops.find { it.id == picked } ?: current
+    val page: @Composable (Modifier) -> Unit = { StopPage(state, trip, stop, now, doing, { id -> picked = id }, it) }
+    if (LocalNarrow.current) return page(Modifier.fillMaxSize())
     val p = LocalPalette.current
     Row(Modifier.fillMaxSize(), Arrangement.spacedBy(32.dp)) {
-        StopPage(trip, stop, state.eta(stop, now, driving = false), state.milesTo(stop, now), state.tipsAt(stop, now), now, doing, Modifier.weight(3f).fillMaxHeight())
+        page(Modifier.weight(3f).fillMaxHeight())
         Column(Modifier.weight(2f)) {
             Words("Trip ${trip.trip.tripNumber}", 24, Modifier.padding(bottom = 6.dp), p.dim, FontWeight.Bold)
-            // The stop before, this one and those after, as many as fit.
+            // The stop before, this one and those after, as many as fit: picking the last brings up more.
             val from = (trip.stops.indexOf(stop) - 1).coerceIn(0, (trip.stops.size - SHOWN).coerceAtLeast(0))
             trip.stops.drop(from).take(SHOWN).forEach { s ->
                 val left = s.actualDeparture != null
-                Column(
+                val standing = trip.placeOf(s)
+                Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (s == stop) p.card else p.back)
+                        .then(if (s == stop) Modifier.border(2.dp, p.dim, RoundedCornerShape(12.dp)) else Modifier)
+                        .selectable(s == stop, role = Role.Tab) { once { picked = s.id } }
+                        .semantics { stateDescription = standing.label }
                         .padding(horizontal = 16.dp, vertical = 13.dp),
+                    Arrangement.spacedBy(14.dp),
                 ) {
-                    val ink = if (left) p.dim else p.ink
-                    Words(s.name, 26, color = ink, weight = FontWeight.Bold)
-                    listOf(s.street, s.town).filter { it.isNotBlank() }.forEach { Words(it, 21, color = ink, weight = FontWeight.SemiBold) }
-                    Words(listOfNotNull(s.kind, if (left) "left" else s.appointment(now)).joinToString(", "), 21, color = ink, weight = FontWeight.SemiBold)
+                    Mark(standing, Modifier.padding(top = 3.dp))
+                    Column(Modifier.weight(1f)) {
+                        val ink = if (left) p.dim else p.ink
+                        Words(s.name, 26, color = ink, weight = FontWeight.Bold)
+                        listOf(s.street, s.town).filter { it.isNotBlank() }.forEach { Words(it, 21, color = ink, weight = FontWeight.SemiBold) }
+                        Words(listOfNotNull(s.kind, if (left) "left" else s.appointment(now)).joinToString(", "), 21, color = ink, weight = FontWeight.SemiBold, lines = 2)
+                    }
                 }
             }
             val more = trip.stops.size - from - SHOWN
@@ -167,18 +195,26 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
 private const val SHOWN = 4
 
 @Composable
-private fun StopPage(trip: TripNow, stop: TripStop, eta: Instant?, miles: String?, tips: List<Tip>, now: Instant, doing: Doing, modifier: Modifier) {
+private fun StopPage(state: CabState, trip: TripNow, stop: TripStop, now: Instant, doing: Doing, look: (String) -> Unit, modifier: Modifier) {
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
     val arrived = stop.arrivedAt()
+    val left = stop.leftAt()
+    val eta = state.eta(stop, now, driving = false)
+    val miles = state.milesTo(stop, now)
+    val tips = state.tipsAt(stop, now)
     // One button takes the other's place: the second tap of two must not press it.
     val once = rememberOnce()
     Column(modifier, Arrangement.spacedBy(16.dp)) {
         // A new stop starts at its top.
         key(stop.id) {
             Rest(16.dp) {
+                if (narrow && trip.stops.size > 1) Turn(trip.stops, stop, look)
                 Column {
-                    Words(stop.handling, 24, color = p.dim, weight = FontWeight.Bold)
+                    Row(Modifier.padding(bottom = 6.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                        Badge(trip.placeOf(stop))
+                        Words(stop.handling, 24, color = p.dim, weight = FontWeight.Bold, lines = 2)
+                    }
                     Words(stop.name, if (narrow) 40 else 50, lines = 2)
                     if (stop.street.isNotBlank()) Words(stop.street, 26, weight = FontWeight.SemiBold, lines = 2)
                     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp)) {
@@ -191,6 +227,7 @@ private fun StopPage(trip: TripNow, stop: TripStop, eta: Instant?, miles: String
                     val due = stop.appointment(now) ?: if (stop.unscheduled) "Not set" else null
                     if (due != null) Fact(if (stop.appointmentKind == "fcfs") "FCFS" else "Appointment", due, 36, each, lines = 3)
                     when {
+                        left != null -> Fact("Left", clock(left, stop.timezone, now), 36, each, lines = 2)
                         arrived != null -> Fact("Arrived", clock(arrived, stop.timezone, now), 36, each, lines = 2)
                         eta != null -> Fact("ETA", clock(eta, stop.timezone, now), 36, each, if ((stop.lateBy(eta) ?: 0) > 0) p.warn else p.good, lines = 2)
                     }
@@ -213,7 +250,11 @@ private fun StopPage(trip: TripNow, stop: TripStop, eta: Instant?, miles: String
                     doing.act(action(at.stamp()), "$said ${clock(at, stop.timezone, at)}")
                 }
             }
-            if (arrived == null) {
+            if (stop.id != trip.current?.id) {
+                // Arrive takes its place.
+                Press((if (trip.arrived) Standing.CURRENT else Standing.NEXT).label, { once { trip.current?.let { look(it.id) } } }, each, 104.dp, if (narrow) 26 else 30)
+                Press("Navigate", { doing.navigate(stop) }, each, 104.dp, if (narrow) 26 else 30)
+            } else if (arrived == null) {
                 Press("Arrive", { tell("Arrived") { Action.Arrive(trip.trip.id, stop.id, it) } }, each, 104.dp, 36, main = true)
                 Press("Navigate", { doing.navigate(stop) }, each, 104.dp, if (narrow) 26 else 30)
             } else {
@@ -223,15 +264,62 @@ private fun StopPage(trip: TripNow, stop: TripStop, eta: Instant?, miles: String
     }
 }
 
+/** A tick for a stop left, a full dot for the one the truck is at, a target for the next, a ring for one further on. */
+@Composable
+private fun Mark(standing: Standing, modifier: Modifier) {
+    val p = LocalPalette.current
+    Canvas(modifier.size(24.dp)) {
+        val wide = 3.5.dp.toPx()
+        when (standing) {
+            Standing.PAST -> {
+                val turn = Offset(size.width * 0.38f, size.height * 0.8f)
+                drawLine(p.dim, Offset(size.width * 0.08f, size.height * 0.52f), turn, wide, StrokeCap.Round)
+                drawLine(p.dim, turn, Offset(size.width * 0.92f, size.height * 0.2f), wide, StrokeCap.Round)
+            }
+            Standing.CURRENT -> drawCircle(p.go)
+            Standing.NEXT -> {
+                drawCircle(p.go, size.minDimension / 2 - wide / 2, style = Stroke(wide))
+                drawCircle(p.go, size.minDimension / 4)
+            }
+            Standing.FUTURE -> drawCircle(p.dim, size.minDimension / 2 - wide / 2, style = Stroke(wide))
+        }
+    }
+}
+
+/** Says which stop is on the screen: only the one to go to or at is filled in. */
+@Composable
+private fun Badge(standing: Standing) {
+    val p = LocalPalette.current
+    val here = standing == Standing.CURRENT || standing == Standing.NEXT
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        Modifier.clip(shape).then(if (here) Modifier.background(p.go) else Modifier.border(2.dp, p.dim, shape)).padding(horizontal = 12.dp, vertical = 5.dp),
+    ) { Words(standing.label, 22, color = if (here) p.onGo else p.ink, weight = FontWeight.Bold) }
+}
+
+/** The way to the other stops where there is no room for their list. */
+@Composable
+private fun Turn(stops: List<TripStop>, stop: TripStop, look: (String) -> Unit) {
+    val at = stops.indexOf(stop)
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        val button: @Composable (String, TripStop?) -> Unit = { label, to ->
+            Box(Modifier.width(112.dp)) { if (to != null) Press(label, { look(to.id) }, Modifier.fillMaxWidth(), 60.dp, 21) }
+        }
+        button("Earlier", stops.getOrNull(at - 1))
+        Words("Stop ${at + 1} of ${stops.size}", 22, color = LocalPalette.current.dim, weight = FontWeight.Bold)
+        button("Later", stops.getOrNull(at + 1))
+    }
+}
+
 private const val ONCE = 1_000L
 
-/** Runs what it is given, but not within a second of the last. */
+/** Runs what it is given, but not within [gap] milliseconds of the last. */
 @Composable
-internal fun rememberOnce(): (() -> Unit) -> Unit {
-    var pressed by remember { mutableLongStateOf(-ONCE) }
+internal fun rememberOnce(gap: Long = ONCE): (() -> Unit) -> Unit {
+    var pressed by remember { mutableLongStateOf(-gap) }
     return { run ->
         val at = SystemClock.uptimeMillis()
-        if (at - pressed >= ONCE) {
+        if (at - pressed >= gap) {
             pressed = at
             run()
         }

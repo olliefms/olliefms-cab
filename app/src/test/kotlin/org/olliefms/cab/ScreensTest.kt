@@ -1,5 +1,12 @@
 package org.olliefms.cab
 
+import org.olliefms.cab.core.summary
+import org.olliefms.cab.core.idle
+import android.os.SystemClock
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import org.olliefms.cab.ui.LocalNarrow
@@ -251,6 +258,11 @@ class ScreensTest {
     @Test
     fun `arriving and leaving`() {
         show(day = true) { StoppedScreen(state(arrived = true), now, doing) { Notice("Arrived 2:41 PM", "Undo", {}) } }
+        compose.onNodeWithText("Current stop").assertExists()
+        press("Tolliver Foods")
+        compose.onNodeWithText("Next stop").assertExists()
+        press("Current stop")
+        SystemClock.sleep(1_000)
         press("Depart")
         assertEquals("2", (did.single() as Action.Depart).stopId)
         picture("trip-arrived-day")
@@ -271,6 +283,88 @@ class ScreensTest {
     fun `the trip beside a GPS app`() {
         show { StoppedScreen(state(), now, doing) { Notice("Departed 2:41 PM", "Undo", {}) } }
         picture("trip-split")
+    }
+
+    @Test
+    fun `any stop can be looked at, and only the current one acted on`() {
+        val shown = mutableStateOf(state())
+        show { StoppedScreen(shown.value, now, doing) }
+        press("Tolliver Foods")
+        compose.onAllNodesWithText("Arrive").assertCountEquals(0)
+        press("Navigate")
+        assertEquals("3", did.single())
+        compose.onNodeWithText("Future stop").assertExists()
+        picture("trip-other")
+        press("Cumberland Grocers")
+        compose.onAllNodesWithText("Cumberland Grocers").assertCountEquals(1)
+        SystemClock.sleep(500)
+        press("Cumberland Grocers")
+        compose.onAllNodesWithText("Cumberland Grocers").assertCountEquals(2)
+        press("Next stop")
+        press("Arrive")
+        assertEquals("the second of two quick taps", 1, did.size)
+        SystemClock.sleep(500)
+        press("Ridgeway Packaging")
+        compose.onNodeWithText("Left").assertExists()
+        compose.onNodeWithText("Past stop").assertExists()
+        picture("trip-left")
+        // The truck goes on to the next stop, and so does the screen.
+        shown.value = state().let { s -> s.copy(trips = s.trips.map { t -> t.copy(stops = t.stops!!.map { if (it.id == "2") it.copy(actualDeparture = "2026-12-23T14:40:00-06:00") else it }) }) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Arrive").assertExists()
+        compose.onAllNodesWithText("Tolliver Foods").assertCountEquals(2)
+    }
+
+    @Test
+    fun `the current stop shows again once the app was out of sight`() {
+        val owner = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry(this)
+        }
+        compose.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
+        show { CompositionLocalProvider(LocalLifecycleOwner provides owner) { StoppedScreen(state(), now, doing) } }
+        press("Tolliver Foods")
+        compose.onNodeWithText("Future stop").assertExists()
+        compose.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.CREATED }
+        compose.waitForIdle()
+        compose.onNodeWithText("Arrive").assertExists()
+    }
+
+    private fun done(name: String) {
+        val done = state().let { s -> s.copy(trips = s.trips.map { t -> t.copy(status = "dispatched", stops = t.stops!!.map { it.copy(actualDeparture = it.appointmentStart) }) }) }
+        val driving = mutableStateOf(false)
+        val shown = mutableStateOf(done)
+        show { if (driving.value) DrivingScreen(shown.value, now) else StoppedScreen(shown.value, now, doing) }
+        compose.onNodeWithText("Trip 4471 done").assertExists()
+        picture(name)
+        driving.value = true
+        compose.onNodeWithText("Trip 4471 done").assertExists()
+        assertEquals("Truck 1208" to "Trip 4471 done", summary(done, now))
+        assertEquals("No trip", done.copy(trips = emptyList()).idle())
+        shown.value = done.copy(trips = done.trips.map { t -> t.copy(stops = t.stops!!.map { if (it.id == "4") it.copy(type = "waypoint") else it }) })
+        driving.value = false
+        compose.onNodeWithText("Trip 4471 is waiting for its next stop").assertExists()
+        picture("$name-waiting")
+    }
+
+    @Test
+    fun `a trip with every stop left is done`() = done("trip-done")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `a trip with every stop left is done beside a GPS app`() = done("trip-done-split")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `the other stops beside a GPS app`() {
+        show { StoppedScreen(state(), now, doing) }
+        press("Later")
+        compose.onNodeWithText("Tolliver Foods").assertExists()
+        compose.onNodeWithText("Stop 3 of 4").assertExists()
+        picture("trip-other-split")
+        press("Later")
+        compose.onAllNodesWithText("Later").assertCountEquals(0)
+        press("Next stop")
+        compose.onNodeWithText("Stop 2 of 4").assertExists()
     }
 
     @Test

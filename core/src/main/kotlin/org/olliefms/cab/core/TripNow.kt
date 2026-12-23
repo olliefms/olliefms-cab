@@ -10,6 +10,11 @@ import java.util.Locale
 import org.olliefms.sdk.models.Trip
 import org.olliefms.sdk.models.TripStop
 
+/** A stop already left, the one the truck is at, the one it is going to, or one after. */
+enum class Standing(val label: String) {
+    PAST("Past stop"), CURRENT("Current stop"), NEXT("Next stop"), FUTURE("Future stop"),
+}
+
 /** The trip the truck is on, and where it is in it. */
 class TripNow(val trip: Trip) {
     /** Stops still part of the trip, in order. */
@@ -22,6 +27,14 @@ class TripNow(val trip: Trip) {
 
     /** The stop being driven to: the current one until the truck arrives, then the one after. An ETA is for this one. */
     val ahead: TripStop? = if (arrived) stops.getOrNull(stops.indexOf(current) + 1) else current
+
+    /** Where a stop stands beside the truck. */
+    fun placeOf(stop: TripStop): Standing = when {
+        stop.actualDeparture != null -> Standing.PAST
+        stop.id == ahead?.id -> Standing.NEXT
+        stop.id == current?.id -> Standing.CURRENT
+        else -> Standing.FUTURE
+    }
 
     companion object {
         /** The trip under way, else the dispatched one that starts first. Trips not dispatched are not the driver's yet. */

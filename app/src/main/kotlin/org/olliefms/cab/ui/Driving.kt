@@ -17,6 +17,7 @@ import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.appointment
 import org.olliefms.cab.core.clock
 import org.olliefms.cab.core.eta
+import org.olliefms.cab.core.idle
 import org.olliefms.cab.core.kind
 import org.olliefms.cab.core.lateBy
 import org.olliefms.cab.core.span
@@ -51,7 +52,7 @@ fun DrivingScreen(state: CabState, now: Instant, parked: (() -> Unit)? = null) {
         Arrangement.SpaceBetween,
     ) {
         if (stop == null) {
-            Words(if (trip == null) "No trip" else "Last stop", if (narrow) 56 else 96)
+            Words(if (trip == null) state.idle() else "Last stop", if (narrow) 48 else 80, lines = 6)
             Parked(parked)
             return@Column
         }

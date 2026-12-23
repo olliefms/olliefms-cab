@@ -51,13 +51,21 @@ fun TripStop.etaAt(): Instant? = eta?.instant()
 
 fun TripStop.arrivedAt(): Instant? = actualArrival?.instant()
 
+fun TripStop.leftAt(): Instant? = actualDeparture?.instant()
+
+/** What to say with no stop ahead. A trip that ends on a waypoint stays open: the office has still to say where next. */
+fun CabState.idle(): String =
+    trips.map(::TripNow).filter { it.stops.isNotEmpty() && it.current == null }
+        .maxByOrNull { it.stops.last().leftAt() ?: Instant.MIN }
+        ?.let { "Trip ${it.trip.tripNumber} ${if (it.stops.last().type == "waypoint") "is waiting for its next stop" else "done"}" } ?: "No trip"
+
 /** The app in two lines, for Android's notification: where to, and when. */
 fun summary(state: CabState, now: Instant): Pair<String, String> {
     val trip = state.now
     val stop = trip?.current
     val truck = state.self.truck?.unitNumber?.let { "Truck $it" } ?: "OllieFMS Cab"
     if (state.removed) return truck to "Not paired"
-    if (stop == null) return truck to "No trip"
+    if (stop == null) return truck to state.idle()
     val arrived = stop.arrivedAt()
     val eta = state.eta(stop, now, driving = false)
     return stop.place.ifBlank { stop.name } to listOfNotNull(
