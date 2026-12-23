@@ -120,6 +120,7 @@ class Cab(
     // As the server last gave it; `state` has the waiting actions on top.
     @Volatile private var known = Known()
     private val showing = Mutex()
+    @Volatile private var syncedAt: Instant? = null
     // Syncs in a row that something stopped.
     private var failures = 0
     // Syncs the server answered.
@@ -210,6 +211,11 @@ class Cab(
         wake.trySend(Unit)
     }
 
+    /** Syncs now if the last time is [after] or longer ago: on battery the tablet sleeps through its turns, until a fix wakes it. */
+    fun catchUp(after: Duration) {
+        if (Duration.between(syncedAt ?: return, now()).abs() >= after) hurry()
+    }
+
     /** Says how the tablet is doing. The office hears of it every 5 minutes, and at once when power comes or goes. */
     fun report(health: TabletHealth) {
         val before = this.health
@@ -259,6 +265,7 @@ class Cab(
     /** Sends what is due, then reads this tablet and its trips, and with [miles] how far the next stop is and when the truck should be there. */
     suspend fun sync(miles: Boolean = false) {
         syncing.withLock {
+            syncedAt = now()
             read()
             if (mutable.value.answered) sendHealth()
         }

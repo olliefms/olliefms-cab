@@ -222,8 +222,10 @@ class CabService : Service() {
         refresh()
 
         val cab = cab ?: return
-        if (!believed) return
-        if (!plan.keep(at, driving, offPowerFor(), cab.choices())) return
+        val keep = believed && plan.keep(at, driving, offPowerFor(), cab.choices())
+        // With a point the radio wakes anyway; without any, such as when location pauses, the office still hears of the tablet.
+        cab.catchUp(if (keep) TURN else SLOW_TURN)
+        if (!keep) return
         app.scope.launch {
             try {
                 cab.reporter.record(
@@ -317,6 +319,8 @@ class CabService : Service() {
 
     companion object {
         private const val CHANNEL = "location"
+        private val TURN = java.time.Duration.ofMinutes(5)
+        private val SLOW_TURN = java.time.Duration.ofMinutes(30)
         private const val NOTE = 1
         private const val MPH = 2.2369363
 

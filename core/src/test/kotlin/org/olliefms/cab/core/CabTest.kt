@@ -2,6 +2,7 @@ package org.olliefms.cab.core
 
 import java.io.File
 import java.nio.file.Files
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -512,6 +513,24 @@ class CabTest {
         // The usual turn is 5 minutes away.
         withTimeout(10_000) { cab.state.first { it.now?.stops?.size == 1 } }
         listening.cancel()
+        running.cancel()
+    }
+
+    @Test
+    fun `a fix brings on the turn the tablet slept through, with its health`() = runBlocking {
+        val cab = cab()
+        cab.report(org.olliefms.sdk.models.TabletHealth(appVersion = "0.1.8"))
+        val running = launch(Dispatchers.Default) { cab.run { false } }
+        withTimeout(10_000) { while (health.size < 1) kotlinx.coroutines.delay(20) }
+        // The report itself asked for a turn, which may still be on its way.
+        kotlinx.coroutines.delay(500)
+        time = time.plusSeconds(299)
+        cab.catchUp(Duration.ofMinutes(5))
+        kotlinx.coroutines.delay(500)
+        assertEquals(1, health.size)
+        time = time.plusSeconds(1)
+        cab.catchUp(Duration.ofMinutes(5))
+        withTimeout(10_000) { while (health.size < 2) kotlinx.coroutines.delay(20) }
         running.cancel()
     }
 
