@@ -6,6 +6,32 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
+ * Tells a real fix from a guess by phone masts or Wi-Fi, which can lie a street or
+ * a town away and would put the truck at stops it passed.
+ */
+class FixCheck {
+    private var good: Duration? = null
+
+    /** Whether to believe a fix taken at [at], good to [accuracyMeters]. A rough one will do when no good one has come lately. */
+    fun believe(accuracyMeters: Double?, at: Duration): Boolean {
+        if (accuracyMeters == null) return true
+        if (accuracyMeters <= GOOD_METERS) {
+            good = at
+            return true
+        }
+        return accuracyMeters <= ROUGH_METERS && good?.let { at - it <= LATELY } != true
+    }
+
+    private companion object {
+        const val GOOD_METERS = 50.0
+        const val ROUGH_METERS = 500.0
+
+        // More than the slowest the GPS is asked, once a minute.
+        val LATELY = 75.seconds
+    }
+}
+
+/**
  * Decides which GPS fixes to keep and send, by the company's choices.
  *
  * Besides the steady pace, a point goes when the truck stops, once more while it
@@ -54,7 +80,9 @@ class LocationPlan {
     companion object {
         val PARKED = 5.minutes
         val PARKED_LESS = 30.minutes
-        val STILL_THERE = 3.minutes
+
+        /** The server's two minutes, and a little for a fix that comes early. */
+        val STILL_THERE = 125.seconds
         val UNDER_WAY = 1.minutes
 
         /** Power that comes back within this was a loose plug or the engine cranking, not the tablet leaving. */

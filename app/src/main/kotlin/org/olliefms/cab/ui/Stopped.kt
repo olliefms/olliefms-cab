@@ -47,6 +47,7 @@ import org.olliefms.cab.core.etaAt
 import org.olliefms.cab.core.handling
 import org.olliefms.cab.core.kind
 import org.olliefms.cab.core.lateBy
+import org.olliefms.cab.core.leftAt
 import org.olliefms.cab.core.moveEta
 import org.olliefms.cab.core.place
 import org.olliefms.cab.core.stamp
@@ -137,19 +138,24 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
 
 @Composable
 private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing) {
-    val stop = trip.current ?: return
-    if (LocalNarrow.current) return StopPage(trip, stop, state.eta(stop, now, driving = false), state.milesTo(stop, now), state.tipsAt(stop, now), now, doing, Modifier.fillMaxSize())
+    val current = trip.current ?: return
+    // Any stop can be looked at; when the truck goes on to the next one, that one shows.
+    var picked by rememberSaveable(current.id) { mutableStateOf(current.id) }
+    val stop = trip.stops.find { it.id == picked } ?: current
+    val page: @Composable (Modifier) -> Unit = { StopPage(state, trip, stop, now, doing, { id -> picked = id }, it) }
+    if (LocalNarrow.current) return page(Modifier.fillMaxSize())
     val p = LocalPalette.current
     Row(Modifier.fillMaxSize(), Arrangement.spacedBy(32.dp)) {
-        StopPage(trip, stop, state.eta(stop, now, driving = false), state.milesTo(stop, now), state.tipsAt(stop, now), now, doing, Modifier.weight(3f).fillMaxHeight())
+        page(Modifier.weight(3f).fillMaxHeight())
         Column(Modifier.weight(2f)) {
             Words("Trip ${trip.trip.tripNumber}", 24, Modifier.padding(bottom = 6.dp), p.dim, FontWeight.Bold)
-            // The stop before, this one and those after, as many as fit.
+            // The stop before, this one and those after, as many as fit: picking the last brings up more.
             val from = (trip.stops.indexOf(stop) - 1).coerceIn(0, (trip.stops.size - SHOWN).coerceAtLeast(0))
             trip.stops.drop(from).take(SHOWN).forEach { s ->
                 val left = s.actualDeparture != null
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (s == stop) p.card else p.back)
+                        .selectable(s == stop, role = Role.Tab) { picked = s.id }
                         .padding(horizontal = 16.dp, vertical = 13.dp),
                 ) {
                     val ink = if (left) p.dim else p.ink
@@ -167,16 +173,21 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
 private const val SHOWN = 4
 
 @Composable
-private fun StopPage(trip: TripNow, stop: TripStop, eta: Instant?, miles: String?, tips: List<Tip>, now: Instant, doing: Doing, modifier: Modifier) {
+private fun StopPage(state: CabState, trip: TripNow, stop: TripStop, now: Instant, doing: Doing, look: (String) -> Unit, modifier: Modifier) {
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
     val arrived = stop.arrivedAt()
+    val left = stop.leftAt()
+    val eta = state.eta(stop, now, driving = false)
+    val miles = state.milesTo(stop, now)
+    val tips = state.tipsAt(stop, now)
     // One button takes the other's place: the second tap of two must not press it.
     val once = rememberOnce()
     Column(modifier, Arrangement.spacedBy(16.dp)) {
         // A new stop starts at its top.
         key(stop.id) {
             Rest(16.dp) {
+                if (narrow && trip.stops.size > 1) Turn(trip.stops, stop, look)
                 Column {
                     Words(stop.handling, 24, color = p.dim, weight = FontWeight.Bold)
                     Words(stop.name, if (narrow) 40 else 50, lines = 2)
@@ -191,6 +202,7 @@ private fun StopPage(trip: TripNow, stop: TripStop, eta: Instant?, miles: String
                     val due = stop.appointment(now) ?: if (stop.unscheduled) "Not set" else null
                     if (due != null) Fact(if (stop.appointmentKind == "fcfs") "FCFS" else "Appointment", due, 36, each, lines = 3)
                     when {
+                        left != null -> Fact("Left", clock(left, stop.timezone, now), 36, each, lines = 2)
                         arrived != null -> Fact("Arrived", clock(arrived, stop.timezone, now), 36, each, lines = 2)
                         eta != null -> Fact("ETA", clock(eta, stop.timezone, now), 36, each, if ((stop.lateBy(eta) ?: 0) > 0) p.warn else p.good, lines = 2)
                     }
@@ -213,13 +225,31 @@ private fun StopPage(trip: TripNow, stop: TripStop, eta: Instant?, miles: String
                     doing.act(action(at.stamp()), "$said ${clock(at, stop.timezone, at)}")
                 }
             }
-            if (arrived == null) {
+            if (stop.id != trip.current?.id) {
+                // Arrive takes its place.
+                Press("Current stop", { once { trip.current?.let { look(it.id) } } }, each, 104.dp, if (narrow) 26 else 30)
+                Press("Navigate", { doing.navigate(stop) }, each, 104.dp, if (narrow) 26 else 30)
+            } else if (arrived == null) {
                 Press("Arrive", { tell("Arrived") { Action.Arrive(trip.trip.id, stop.id, it) } }, each, 104.dp, 36, main = true)
                 Press("Navigate", { doing.navigate(stop) }, each, 104.dp, if (narrow) 26 else 30)
             } else {
                 Press("Depart", { tell("Departed") { Action.Depart(trip.trip.id, stop.id, it) } }, each, 104.dp, 36, main = true)
             }
         }
+    }
+}
+
+/** The way to the other stops where there is no room for their list. */
+@Composable
+private fun Turn(stops: List<TripStop>, stop: TripStop, look: (String) -> Unit) {
+    val at = stops.indexOf(stop)
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        val button: @Composable (String, TripStop?) -> Unit = { label, to ->
+            Box(Modifier.width(112.dp)) { if (to != null) Press(label, { look(to.id) }, Modifier.fillMaxWidth(), 60.dp, 21) }
+        }
+        button("Previous", stops.getOrNull(at - 1))
+        Words("Stop ${at + 1} of ${stops.size}", 22, color = LocalPalette.current.dim, weight = FontWeight.Bold)
+        button("Next", stops.getOrNull(at + 1))
     }
 }
 

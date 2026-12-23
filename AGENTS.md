@@ -8,7 +8,7 @@ The design record, with the reasons, is https://claude.ai/artifact/RSjKocoLeyRxF
 - `core/`: plain Kotlin with no Android in it, so its tests run anywhere. A rule goes here, not in a screen.
   - `Pairing.kt`: the office's one-time code, scanned or typed.
   - `Motion.kt`: when the truck counts as driven, which locks the screen. Losing the GPS or restarting never unlocks it.
-  - `LocationPlan.kt`: how often to record location, and when to pause.
+  - `LocationPlan.kt`: how often to record location, when to pause, and which fixes are too rough to use.
   - `TripNow.kt`: which trip and stop the truck is on, early or late, and times as shown.
   - `CheckCalls.kt`: what a check call and its new ETA send.
   - `Trailers.kt`, `Hours.kt`, `Tips.kt`: hooking and dropping, hours left for planning, and what drivers say of a stop.

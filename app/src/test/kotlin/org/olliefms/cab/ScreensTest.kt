@@ -274,6 +274,43 @@ class ScreensTest {
     }
 
     @Test
+    fun `any stop can be looked at, and only the current one acted on`() {
+        val shown = mutableStateOf(state())
+        show { StoppedScreen(shown.value, now, doing) }
+        press("Tolliver Foods")
+        compose.onAllNodesWithText("Arrive").assertCountEquals(0)
+        press("Navigate")
+        assertEquals("3", did.single())
+        picture("trip-other")
+        press("Cumberland Grocers")
+        press("Current stop")
+        press("Arrive")
+        assertEquals("the second of two quick taps", 1, did.size)
+        press("Ridgeway Packaging")
+        compose.onNodeWithText("Left").assertExists()
+        picture("trip-left")
+        // The truck goes on to the next stop, and so does the screen.
+        shown.value = state().let { s -> s.copy(trips = s.trips.map { t -> t.copy(stops = t.stops!!.map { if (it.id == "2") it.copy(actualDeparture = "2026-12-23T14:40:00-06:00") else it }) }) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Arrive").assertExists()
+        compose.onAllNodesWithText("Tolliver Foods").assertCountEquals(2)
+    }
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `the other stops beside a GPS app`() {
+        show { StoppedScreen(state(), now, doing) }
+        press("Next")
+        compose.onNodeWithText("Tolliver Foods").assertExists()
+        compose.onNodeWithText("Stop 3 of 4").assertExists()
+        picture("trip-other-split")
+        press("Next")
+        compose.onAllNodesWithText("Next").assertCountEquals(0)
+        press("Current stop")
+        compose.onNodeWithText("Stop 2 of 4").assertExists()
+    }
+
+    @Test
     fun `a delayed check call needs a reason and can move the ETA`() {
         show { StoppedScreen(state(arrived = true), now, doing) }
         press("Check call")

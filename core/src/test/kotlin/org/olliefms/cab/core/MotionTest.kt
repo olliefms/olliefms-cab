@@ -74,9 +74,21 @@ class MotionTest {
     }
 
     @Test
-    fun `a stop is told when it starts, three minutes in, and when it ends`() {
-        val times = kept(TabletChoices(), off = false, until = 1260) { it < 60 || it >= 1200 }
-        assertEquals(listOf(0, 60, 240, 540, 840, 1140, 1200, 1260), times)
+    fun `a stop is told when it starts, just over two minutes in, and when it ends`() {
+        val times = kept(TabletChoices(), off = false, until = 1260, step = 5) { it in 60..<1200 == false }
+        assertEquals(listOf(60, 185, 485, 785, 1085, 1200), times.filter { it in 60..1200 })
+    }
+
+    @Test
+    fun `a rough fix counts only when no good one has come lately`() {
+        val fixes = FixCheck()
+        assertTrue(fixes.believe(200.0, 0.seconds))
+        assertTrue(fixes.believe(8.0, 10.seconds))
+        assertFalse(fixes.believe(130.0, 15.seconds))
+        assertFalse(fixes.believe(290.0, 70.seconds))
+        assertTrue(fixes.believe(null, 75.seconds))
+        assertTrue(fixes.believe(290.0, 90.seconds))
+        assertFalse(fixes.believe(1_500.0, 95.seconds))
     }
 
     @Test

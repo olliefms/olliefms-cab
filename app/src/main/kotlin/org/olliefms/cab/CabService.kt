@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.olliefms.cab.core.Cab
 import org.olliefms.cab.core.CabState
+import org.olliefms.cab.core.FixCheck
 import org.olliefms.cab.core.LocationPlan
 import org.olliefms.cab.core.TabletChoices
 import org.olliefms.cab.core.summary
@@ -68,6 +69,7 @@ class CabService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val gate get() = app.gate
     private var plan = LocationPlan()
+    private val fixes = FixCheck()
     private var cab: Cab? = null
 
     private var offPowerSince: Duration? = null
@@ -212,12 +214,12 @@ class CabService : Service() {
         lastFix = at
         // A fix from phone masts or Wi-Fi has neither, and carries the tablet's own clock.
         if (fix.hasSpeed() && fix.hasAltitude()) app.satelliteTime(fix.time, at.inWholeMilliseconds)
-        app.truck.update { it.copy(lat = fix.latitude, lng = fix.longitude) }
+        val believed = fixes.believe(if (fix.hasAccuracy()) fix.accuracy.toDouble() else null, at)
+        if (believed) app.truck.update { it.copy(lat = fix.latitude, lng = fix.longitude) }
         refresh()
 
         val cab = cab ?: return
-        // A guess from phone masts, a mile or more wide, would put the truck at stops it passed.
-        if (fix.hasAccuracy() && fix.accuracy > ROUGH_METERS) return
+        if (!believed) return
         if (!plan.keep(at, driving, offPowerFor(), cab.choices())) return
         app.scope.launch {
             try {
@@ -314,7 +316,6 @@ class CabService : Service() {
         private const val CHANNEL = "location"
         private const val NOTE = 1
         private const val MPH = 2.2369363
-        private const val ROUGH_METERS = 500f
 
         fun allowed(context: Context): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED

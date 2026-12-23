@@ -51,6 +51,8 @@ fun TripStop.etaAt(): Instant? = eta?.instant()
 
 fun TripStop.arrivedAt(): Instant? = actualArrival?.instant()
 
+fun TripStop.leftAt(): Instant? = actualDeparture?.instant()
+
 /** The app in two lines, for Android's notification: where to, and when. */
 fun summary(state: CabState, now: Instant): Pair<String, String> {
     val trip = state.now
