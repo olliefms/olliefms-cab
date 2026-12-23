@@ -24,7 +24,8 @@ fail() {
 has() { local text; text=$(adb shell "$1" | tr -d '\r'); grep -q "$2" <<< "$text"; }
 running() { has "dumpsys activity services $CAB/.CabService" "isForeground=true"; }
 granted() { has "dumpsys package $CAB" "android.permission.$1: granted=true"; }
-asked() { has "dumpsys notification --noredact" "Location stopped"; }
+# CabService.OPEN is 2. Its words are no use here: the channel has them too, and stays.
+asked() { has "dumpsys notification --noredact" "NotificationRecord(.*pkg=$CAB .* id=2 "; }
 # Whether Cab was given a location since the log was last cleared.
 arrives() {
   for _ in $(seq "$1"); do
