@@ -124,6 +124,7 @@ after four hours by default for one with power on a dispatched trip.
 
 `scripts/test-managed.sh` puts a virtual tablet under management with this
 policy on every change, on Android 10 and 16. It then tries to uninstall Cab
-and to force stop it (not on Android 10), updates it, and restarts the tablet. Location
-has to arrive after each, from a simulated GPS. It uses Android's own management functions, not a
+and to force stop it (not on Android 10), updates it, and restarts the tablet. The app
+has to survive the first two, and location has to arrive from a simulated GPS after the
+update and the restart. It uses Android's own management functions, not a
 commercial service, and has not been tried on a managed Samsung tablet.
