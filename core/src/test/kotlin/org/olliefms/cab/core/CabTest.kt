@@ -235,6 +235,7 @@ class CabTest {
         cab.sync()
         assertEquals("""{"trailers":[],"dropFacilityId":"f1"}""", hooks.last())
         assertEquals("Hooking nobody not taken: No", cab.state.value.run { told(refused!!) })
+        assertEquals("Hooking nobody not taken: a trailer is on another trip", cab.state.value.run { told(refused!!.copy(code = "on-another-trip")) })
     }
 
     @Test
