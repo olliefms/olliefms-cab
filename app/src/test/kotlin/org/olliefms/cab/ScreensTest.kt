@@ -258,6 +258,7 @@ class ScreensTest {
     @Test
     fun `arriving and leaving`() {
         show(day = true) { StoppedScreen(state(arrived = true), now, doing) { Notice("Arrived 2:41 PM", "Undo", {}) } }
+        compose.onNodeWithText("Current stop").assertExists()
         press("Depart")
         assertEquals("2", (did.single() as Action.Depart).stopId)
         picture("trip-arrived-day")
@@ -288,18 +289,20 @@ class ScreensTest {
         compose.onAllNodesWithText("Arrive").assertCountEquals(0)
         press("Navigate")
         assertEquals("3", did.single())
+        compose.onNodeWithText("Future stop").assertExists()
         picture("trip-other")
         press("Cumberland Grocers")
         compose.onAllNodesWithText("Cumberland Grocers").assertCountEquals(1)
         SystemClock.sleep(500)
         press("Cumberland Grocers")
         compose.onAllNodesWithText("Cumberland Grocers").assertCountEquals(2)
-        press("Current stop")
+        press("Next stop")
         press("Arrive")
         assertEquals("the second of two quick taps", 1, did.size)
         SystemClock.sleep(500)
         press("Ridgeway Packaging")
         compose.onNodeWithText("Left").assertExists()
+        compose.onNodeWithText("Past stop").assertExists()
         picture("trip-left")
         // The truck goes on to the next stop, and so does the screen.
         shown.value = state().let { s -> s.copy(trips = s.trips.map { t -> t.copy(stops = t.stops!!.map { if (it.id == "2") it.copy(actualDeparture = "2026-12-23T14:40:00-06:00") else it }) }) }
@@ -316,7 +319,7 @@ class ScreensTest {
         compose.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
         show { CompositionLocalProvider(LocalLifecycleOwner provides owner) { StoppedScreen(state(), now, doing) } }
         press("Tolliver Foods")
-        compose.onNodeWithText("Current stop").assertExists()
+        compose.onNodeWithText("Future stop").assertExists()
         compose.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.CREATED }
         compose.waitForIdle()
         compose.onNodeWithText("Arrive").assertExists()
@@ -350,13 +353,13 @@ class ScreensTest {
     @Config(qualifiers = SPLIT)
     fun `the other stops beside a GPS app`() {
         show { StoppedScreen(state(), now, doing) }
-        press("Next")
+        press("Later")
         compose.onNodeWithText("Tolliver Foods").assertExists()
         compose.onNodeWithText("Stop 3 of 4").assertExists()
         picture("trip-other-split")
-        press("Next")
-        compose.onAllNodesWithText("Next").assertCountEquals(0)
-        press("Current stop")
+        press("Later")
+        compose.onAllNodesWithText("Later").assertCountEquals(0)
+        press("Next stop")
         compose.onNodeWithText("Stop 2 of 4").assertExists()
     }
 
