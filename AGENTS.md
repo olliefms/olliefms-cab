@@ -11,6 +11,7 @@ The design record, with the reasons, is https://claude.ai/artifact/RSjKocoLeyRxF
   - `LocationPlan.kt`: how often to record location, and when to pause.
   - `TripNow.kt`: which trip and stop the truck is on, early or late, and times as shown.
   - `CheckCalls.kt`: what a check call and its new ETA send.
+  - `Trailers.kt`, `Hours.kt`, `Tips.kt`: hooking and dropping, hours left for planning, and what drivers say of a stop.
   - `Cab.kt`: a paired tablet, tying these together with the server and what is saved on disk.
   - `Tablet.kt`: the company's choices, and calls the SDK does not have yet.
   - `Outbox.kt`: keeps what the driver did until the server has it.

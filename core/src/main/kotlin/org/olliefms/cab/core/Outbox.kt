@@ -25,6 +25,7 @@ import org.olliefms.sdk.RequestOptions
 import org.olliefms.sdk.RetryPolicy
 import org.olliefms.sdk.models.CheckCallCreate
 import org.olliefms.sdk.models.HookTrailers
+import org.olliefms.sdk.models.HosHoursCreate
 import org.olliefms.sdk.models.TripStopPatch
 
 /** A time as the server takes it: whole seconds, in UTC. It refuses fractions in a stop's times. */
@@ -46,8 +47,16 @@ sealed interface Action {
     data class CheckCall(val tripId: String, val call: CheckCallCreate) : Action
 
     @Serializable
-    @SerialName("trailers")
-    data class Trailers(val hook: HookTrailers) : Action
+    @SerialName("hook")
+    data class Hook(val trailer: Trailer) : Action
+
+    @Serializable
+    @SerialName("drop")
+    data class Drop(val trailer: Trailer, val facilityId: String?) : Action
+
+    @Serializable
+    @SerialName("hours")
+    data class Hours(val hours: HosHoursCreate) : Action
 }
 
 @Serializable
@@ -65,12 +74,14 @@ data class Queued(
 @Serializable
 data class Refused(val queued: Queued, val code: String? = null, val reason: String? = null)
 
-private val Action.trip: String?
+// What must reach the server in order: actions that share this wait for each other.
+private val Action.line: String
     get() = when (this) {
         is Action.Arrive -> tripId
         is Action.Depart -> tripId
         is Action.CheckCall -> tripId
-        is Action.Trailers -> null
+        is Action.Hook, is Action.Drop -> "trailers"
+        is Action.Hours -> "hours ${hours.driverId}"
     }
 
 /**
@@ -125,7 +136,7 @@ class Outbox(
     /**
      * Sends what is due, oldest first. Throws what stopped it, with everything not
      * sent kept. One the server refuses is set aside, and one it cannot take now
-     * waits longer each time, holding up only its own trip.
+     * waits longer each time, holding up only its own trip, trailers or hours.
      */
     suspend fun flush() = sending.withLock {
         var trouble: OllieApiException? = null
@@ -140,7 +151,7 @@ class Outbox(
                         // The server took it before, and what it asks of a repeat has changed since.
                         e.code == "idempotency-mismatch" -> onSent(queued)
                         e.isFinal() || e.isFault() && lasting(queued) -> locked {
-                            save(name.substringBefore('.') + REFUSED, JSON.encodeToString(Refused.serializer(), Refused(queued, e.code, e.detail ?: e.title)))
+                            save(name.substringBefore('.') + REFUSED, JSON.encodeToString(Refused.serializer(), Refused(queued, e.code, e.reason())))
                         }
                         // Not from the server itself, or it no longer knows this tablet: the rest would fare the same.
                         e.type == null || e.status == 401 -> throw e
@@ -172,11 +183,14 @@ class Outbox(
     // A fault in the server that a day has not mended is not going to be.
     private fun lasting(queued: Queued) = queued.failingSince?.let { now().toEpochMilli() - it > 86_400_000 } == true
 
+    // The detail of a refused field is only that some field is wrong. What follows "give" is for programs.
+    private fun OllieApiException.reason() = fields.firstOrNull()?.message?.substringBefore(": give ") ?: detail ?: title
+
     private fun OllieApiException.isFault() = status == 500 && type != null
 
-    // The oldest action whose time has come and that no earlier one of its trip holds up, marked as going.
+    // The oldest action whose time has come and that no earlier one of its line holds up, marked as going.
     private fun due(): Pair<String, Queued>? {
-        val behind = mutableSetOf<String?>()
+        val behind = mutableSetOf<String>()
         for (name in names()) {
             val queued = read(name)
             if (queued == null) {
@@ -184,8 +198,8 @@ class Outbox(
                 File(directory, name).renameTo(File(directory, "$name.bad"))
                 continue
             }
-            if (wait(queued) > 0 || queued.action.trip in behind) {
-                behind += queued.action.trip
+            if (wait(queued) > 0 || queued.action.line in behind) {
+                behind += queued.action.line
                 continue
             }
             going = queued.key
@@ -202,7 +216,7 @@ class Outbox(
     }
 
     /** Milliseconds until there may be something to send; null with nothing waiting. */
-    suspend fun nextIn(): Long? = locked { names().mapNotNull(::read).distinctBy { it.action.trip }.minOfOrNull(::wait) }
+    suspend fun nextIn(): Long? = locked { names().mapNotNull(::read).distinctBy { it.action.line }.minOfOrNull(::wait) }
 
     private suspend fun send(queued: Queued) {
         val options = RequestOptions(idempotencyKey = queued.key, retry = RetryPolicy.NONE)
@@ -210,7 +224,13 @@ class Outbox(
             is Action.Arrive -> api.trips.updateStop(a.tripId, a.stopId, TripStopPatch(actualArrival = Opt.Value(a.at)), options)
             is Action.Depart -> api.trips.updateStop(a.tripId, a.stopId, TripStopPatch(actualDeparture = Opt.Value(a.at)), options)
             is Action.CheckCall -> api.checkCalls.create(a.tripId, a.call, options)
-            is Action.Trailers -> api.me.hookTrailers(a.hook, options)
+            is Action.Hook, is Action.Drop -> {
+                // The server takes the whole set. Starting from the one it has now keeps what the office changed meanwhile.
+                val on = api.me.equipment(RequestOptions(retry = RetryPolicy.NONE)).trailers.map(Trailer::of)
+                val after = on.with(a)
+                if (after != on) api.me.hookTrailers(HookTrailers(after.map { it.ref }, (a as? Action.Drop)?.facilityId), options)
+            }
+            is Action.Hours -> api.hos.hours.create(a.hours, options)
         }
     }
 

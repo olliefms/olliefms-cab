@@ -2,6 +2,7 @@ package org.olliefms.cab.ui
 
 import android.os.SystemClock
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,8 @@ import java.time.Instant
 import org.olliefms.cab.core.Action
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.CallStatus
+import org.olliefms.cab.core.TabletChoices
+import org.olliefms.cab.core.Tip
 import org.olliefms.cab.core.TripNow
 import org.olliefms.cab.core.appointment
 import org.olliefms.cab.core.arrivedAt
@@ -46,6 +49,7 @@ import org.olliefms.cab.core.place
 import org.olliefms.cab.core.stamp
 import org.olliefms.cab.core.street
 import org.olliefms.cab.core.town
+import org.olliefms.sdk.models.AvailableTrailer
 import org.olliefms.sdk.models.TripStop
 
 /** What the screens can ask for. */
@@ -54,16 +58,30 @@ interface Doing {
     fun act(action: Action, said: String)
     fun checkCall(now: TripNow, status: CallStatus, reason: String?, eta: Instant?)
     fun navigate(stop: TripStop)
+
+    /** Opens a `geo:` link. */
+    fun map(geo: String)
     fun now(): Instant
+
+    /** Free trailers by the start of their number; null without an answer. */
+    suspend fun findTrailers(unit: String): List<AvailableTrailer>?
 }
 
-private enum class Tab(val label: String) { TRIP("Trip"), CALL("Check call") }
+private enum class Tab(val label: String, val short: String = label) {
+    TRIP("Trip"), CALL("Check call", "Call"), TRAILER("Trailer"), HOURS("Hours");
+
+    fun on(choices: TabletChoices) = when (this) {
+        TRIP -> choices.trip
+        CALL -> choices.checkCalls
+        TRAILER -> choices.trailers
+        HOURS -> choices.hours
+    }
+}
 
 /** The screen while the truck stands: the trip and what the company has switched on. */
 @Composable
 fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composable () -> Unit = {}) {
-    val choices = state.self.tablet
-    val tabs = Tab.entries.filter { if (it == Tab.TRIP) choices.trip else choices.checkCalls }
+    val tabs = Tab.entries.filter { it.on(state.self.tablet) }
     var picked by rememberSaveable { mutableStateOf(Tab.TRIP) }
     val tab = if (picked in tabs) picked else tabs.firstOrNull()
     val narrow = LocalNarrow.current
@@ -73,6 +91,8 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
                 val trip = state.now
                 when {
                     tab == null -> Unit
+                    tab == Tab.TRAILER -> TrailerPage(state, doing)
+                    tab == Tab.HOURS -> HoursPage(state, now, doing)
                     trip == null -> Words("No trip", if (narrow) 56 else 72)
                     tab == Tab.TRIP -> TripPage(state, trip, now, doing)
                     else -> CallPage(trip, now) { status, reason, eta ->
@@ -82,8 +102,8 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
                 }
             }
             notice()
-            if (narrow && tabs.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                tabs.forEach { Press(it.label, { picked = it }, Modifier.weight(1f), size = 26, chosen = it == tab) }
+            if (narrow && tabs.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(if (tabs.size > 2) 8.dp else 12.dp)) {
+                tabs.forEach { Press(if (tabs.size > 2) it.short else it.label, { picked = it }, Modifier.weight(1f), size = if (tabs.size > 2) 21 else 26, chosen = it == tab) }
             }
         }
     }
@@ -110,10 +130,10 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
 @Composable
 private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing) {
     val stop = trip.current ?: return
-    if (LocalNarrow.current) return StopPage(trip, stop, state.milesTo(stop, now), now, doing, Modifier.fillMaxSize())
+    if (LocalNarrow.current) return StopPage(trip, stop, state.milesTo(stop, now), state.tipsAt(stop, now), now, doing, Modifier.fillMaxSize())
     val p = LocalPalette.current
     Row(Modifier.fillMaxSize(), Arrangement.spacedBy(32.dp)) {
-        StopPage(trip, stop, state.milesTo(stop, now), now, doing, Modifier.weight(3f).fillMaxHeight())
+        StopPage(trip, stop, state.milesTo(stop, now), state.tipsAt(stop, now), now, doing, Modifier.weight(3f).fillMaxHeight())
         Column(Modifier.weight(2f)) {
             Words("Trip ${trip.trip.tripNumber}", 24, Modifier.padding(bottom = 6.dp), p.dim, FontWeight.Bold)
             // The stop before, this one and those after, as many as fit.
@@ -138,19 +158,12 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
 private const val SHOWN = 7
 
 @Composable
-private fun StopPage(trip: TripNow, stop: TripStop, miles: String?, now: Instant, doing: Doing, modifier: Modifier) {
+private fun StopPage(trip: TripNow, stop: TripStop, miles: String?, tips: List<Tip>, now: Instant, doing: Doing, modifier: Modifier) {
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
     val arrived = stop.arrivedAt()
     // One button takes the other's place: the second tap of two must not press it.
-    var pressed by remember { mutableLongStateOf(-ONCE) }
-    val once: (() -> Unit) -> Unit = { run ->
-        val at = SystemClock.uptimeMillis()
-        if (at - pressed >= ONCE) {
-            pressed = at
-            run()
-        }
-    }
+    val once = rememberOnce()
     Column(modifier, Arrangement.spacedBy(16.dp)) {
         // A new stop starts at its top.
         key(stop.id) {
@@ -174,12 +187,14 @@ private fun StopPage(trip: TripNow, stop: TripStop, miles: String?, now: Instant
                         eta != null -> Fact("ETA", clock(eta, stop.timezone, now), 36, each, if ((stop.lateBy(eta) ?: 0) > 0) p.warn else p.good, lines = 2)
                     }
                 }
+                tips.filter { it.hazard }.takeIf { it.isNotEmpty() }?.let { Tips(it, doing, Modifier.border(3.dp, p.warn, RoundedCornerShape(14.dp))) }
                 val notes = stop.details()
                 if (notes.isNotEmpty()) {
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.card).padding(18.dp, 14.dp)) {
                         Words(notes.joinToString("\n"), 24, weight = FontWeight.SemiBold, lines = Int.MAX_VALUE)
                     }
                 }
+                tips.filterNot { it.hazard }.takeIf { it.isNotEmpty() }?.let { Tips(it, doing) }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -201,6 +216,35 @@ private fun StopPage(trip: TripNow, stop: TripStop, miles: String?, now: Instant
 }
 
 private const val ONCE = 1_000L
+
+/** Runs what it is given, but not within a second of the last. */
+@Composable
+internal fun rememberOnce(): (() -> Unit) -> Unit {
+    var pressed by remember { mutableLongStateOf(-ONCE) }
+    return { run ->
+        val at = SystemClock.uptimeMillis()
+        if (at - pressed >= ONCE) {
+            pressed = at
+            run()
+        }
+    }
+}
+
+@Composable
+private fun Tips(tips: List<Tip>, doing: Doing, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.card).padding(18.dp, 14.dp), Arrangement.spacedBy(12.dp)) {
+        tips.forEach {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Words(it.text, 24, color = if (it.hazard) p.warn else p.ink, weight = FontWeight.Bold, lines = Int.MAX_VALUE)
+                    Words(it.trust, 20, color = p.dim, weight = FontWeight.SemiBold, lines = 2)
+                }
+                it.geo?.let { geo -> Press("Map", { doing.map(geo) }, Modifier.width(96.dp), 64.dp, 24) }
+            }
+        }
+    }
+}
 
 private val REASONS = listOf(
     "Traffic" to "traffic", "Weather" to "weather", "Breakdown" to "breakdown",
@@ -260,7 +304,7 @@ private fun CallPage(trip: TripNow, now: Instant, send: (CallStatus, String?, In
 }
 
 @Composable
-private fun <T> Choices(options: List<Pair<T, String>>, chosen: T?, across: Int, height: androidx.compose.ui.unit.Dp, pick: (T) -> Unit) =
+internal fun <T> Choices(options: List<Pair<T, String>>, chosen: T?, across: Int, height: androidx.compose.ui.unit.Dp, pick: (T) -> Unit) =
     Column(verticalArrangement = Arrangement.spacedBy(if (LocalNarrow.current) 8.dp else 14.dp)) {
         options.chunked(across).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(if (LocalNarrow.current) 8.dp else 16.dp)) {

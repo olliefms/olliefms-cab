@@ -24,12 +24,16 @@ import org.olliefms.sdk.OllieAuthException
 import org.olliefms.sdk.OllieClient
 import org.olliefms.sdk.OllieException
 import org.olliefms.sdk.OllieJson
+import org.olliefms.sdk.OllieResponseException
+import org.olliefms.sdk.OllieTimeoutException
 import org.olliefms.sdk.RequestOptions
 import org.olliefms.sdk.RetryPolicy
 import org.olliefms.sdk.auth.DeviceCredential
 import org.olliefms.sdk.auth.TokenProvider
+import org.olliefms.sdk.models.AvailableTrailer
 import org.olliefms.sdk.models.Trip
 import org.olliefms.sdk.models.TripStop
+import org.olliefms.sdk.models.TripTipsItemsItem
 import org.olliefms.sdk.positions.FilePositionQueue
 import org.olliefms.sdk.positions.PositionReporter
 
@@ -50,12 +54,20 @@ data class CabState(
     /** The oldest action the server would not take and nobody has dismissed. */
     val refused: Refused? = null,
     val miles: Miles? = null,
+    /** On the truck, front to back, with changes not sent yet. */
+    val trailers: List<Trailer> = emptyList(),
+    /** For each seated driver. */
+    val hours: List<HoursLeft> = emptyList(),
+    val tips: List<TripTipsItemsItem> = emptyList(),
 ) {
     val now: TripNow? get() = TripNow.of(trips)
 
     /** "162 mi", or null when it is not known or too old to trust. */
     fun milesTo(stop: TripStop, now: Instant): String? =
         miles?.takeIf { it.stopId == stop.id && Duration.between(it.at, now) < MILES_LAST }?.let { "${it.miles.roundToLong()} mi" }
+
+    /** What drivers say of the stop, hazards first. */
+    fun tipsAt(stop: TripStop, now: Instant): List<Tip> = tips.filter { stop.id in it.stopIds }.flatMap { it.tips }.map { it.shown(now) }
 
     private companion object {
         // A parked truck sends a point every 5 minutes.
@@ -85,6 +97,9 @@ class Cab(
     private val showing = Mutex()
     // Syncs in a row that something stopped.
     private var failures = 0
+    // The trip and places the tips were last read for, and when.
+    private var tipsOf: Pair<String, List<String>>? = null
+    private var tipsAt = Instant.EPOCH
     private val mutable = MutableStateFlow(CabState())
     val state: StateFlow<CabState> = mutable.asStateFlow()
 
@@ -96,11 +111,24 @@ class Cab(
         now,
         // Into what is saved too: with no answer to the reading that follows,
         // the screen must not ask for the same thing again.
-        onSent = { sent -> save(known.copy(trips = known.trips.with(sent.action))) },
+        onSent = { sent -> save(known.with(sent.action)) },
     )
 
     @Serializable
-    private data class Known(val self: TabletSelf = TabletSelf(), val trips: List<Trip> = emptyList())
+    private data class Known(
+        val self: TabletSelf = TabletSelf(),
+        val trips: List<Trip> = emptyList(),
+        val trailers: List<Trailer> = emptyList(),
+        val hours: List<HoursLeft> = emptyList(),
+        val tips: List<TripTipsItemsItem> = emptyList(),
+    )
+
+    private fun Known.with(action: Action): Known = when (action) {
+        is Action.Hook, is Action.Drop -> copy(trailers = trailers.with(action))
+        is Action.Hours -> copy(hours = hours.filter { it.driverId != action.hours.driverId } +
+            (hours.firstOrNull { it.driverId == action.hours.driverId } ?: HoursLeft(action.hours.driverId.orEmpty(), "")).with(action))
+        else -> copy(trips = trips.with(action))
+    }
 
     /** Shows what was known before the app started. Call once, first. */
     suspend fun load() {
@@ -165,11 +193,28 @@ class Cab(
             }
             // Even when sending stopped: one action in trouble must not leave the trip out of date.
             val self = client.tabletSelf()
-            val may = self.tablet.trip || self.tablet.checkCalls || self.tablet.hours
-            val trips = if (may) client.trips.list(status = listOf("dispatched", "in_transit")).items else emptyList()
-            save(Known(self, trips))
+            val choices = self.tablet
+            val trips = when {
+                choices.trip || choices.checkCalls || choices.hours -> ownTrips()
+                // Only to know where a trailer is dropped, and not every server lets a tablet ask for that alone.
+                choices.trailers -> part(emptyList()) { ownTrips() }
+                else -> emptyList()
+            }
+            save(
+                Known(
+                    self, trips,
+                    known.trailers.takeIf { choices.trailers }.orEmpty(),
+                    known.hours.takeIf { choices.hours }.orEmpty(),
+                    known.tips.takeIf { choices.trip }.orEmpty(),
+                ),
+            )
             // Refused because the server's own geofence had it already: nothing for the driver to do.
             outbox.refused().filter { trips.have(it.queued.action) || it.code == "trip-state" && trips.over(it.queued.action) }.forEach { outbox.dismiss(it.queued.key) }
+            show()
+            // Each shown as it comes, and asked once: one that is slow or lost holds up nothing already read.
+            if (choices.trailers) save(known.copy(trailers = part(known.trailers) { client.me.equipment(ONCE).trailers.map(Trailer::of) }))
+            if (choices.hours) save(known.copy(hours = part(known.hours) { client.hos.available(options = ONCE).items.map { it.left(now()) } }))
+            if (choices.trip) readTips(TripNow.of(trips)) else tipsOf = null
             failures = if (stopped == null) 0 else failures + 1
             mutable.update { it.copy(online = stopped == null || stopped is OllieApiException, removed = false) }
         } catch (e: OllieAuthException) {
@@ -182,6 +227,36 @@ class Cab(
             failures++
         }
         show()
+    }
+
+    private suspend fun ownTrips() = client.trips.list(status = listOf("dispatched", "in_transit")).items
+
+    // They change seldom: read again for another trip or other stops, and now and then for a new hazard.
+    private suspend fun readTips(trip: TripNow?) {
+        val asked = trip?.trip?.let { t -> t.id to t.stops.orEmpty().map { it.facility.id } }
+        if (asked == tipsOf && Duration.between(tipsAt, now()).abs() < TIPS_LAST) return
+        val read = if (trip == null) emptyList() else part(null) { client.trips.tips(trip.trip.id, ONCE).items } ?: return
+        save(known.copy(tips = read))
+        tipsOf = asked
+        tipsAt = now()
+    }
+
+    // One the server cannot give leaves the rest as good as they are.
+    private suspend fun <T> part(old: T, read: suspend () -> T): T = try {
+        read()
+    } catch (_: OllieApiException) {
+        old
+    } catch (_: OllieResponseException) {
+        old
+    } catch (_: OllieTimeoutException) {
+        old
+    }
+
+    /** Trailers standing free whose number starts with [unit]; null when the server cannot be asked. */
+    suspend fun findTrailers(unit: String): List<AvailableTrailer>? = try {
+        client.me.availableTrailers(unit.ifBlank { null }, 20, RequestOptions(retry = RetryPolicy.NONE)).items
+    } catch (_: OllieException) {
+        null
     }
 
     // Only worth showing: a server without a routing service, or one that is slow, changes nothing else.
@@ -209,6 +284,9 @@ class Cab(
                 trips = waiting.fold(known.trips) { trips, queued -> trips.with(queued.action) },
                 waiting = waiting.size,
                 refused = refused,
+                trailers = waiting.fold(known.trailers) { on, queued -> on.with(queued.action) },
+                hours = known.hours.crew(known.self, waiting),
+                tips = known.tips,
             )
         }
     }
@@ -228,12 +306,16 @@ class Cab(
     }
 }
 
+private val TIPS_LAST: Duration = Duration.ofMinutes(5)
+
+private val ONCE = RequestOptions(retry = RetryPolicy.NONE, timeoutMillis = 10_000)
+
 // The trips as they will be once the server has the action.
 private fun List<Trip>.with(action: Action): List<Trip> = when (action) {
     is Action.Arrive -> stop(action.tripId, action.stopId) { it.copy(actualArrival = action.at) }
     is Action.Depart -> stop(action.tripId, action.stopId) { it.copy(actualArrival = it.actualArrival ?: action.at, actualDeparture = action.at) }
     is Action.CheckCall -> action.call.eta?.let { eta -> stop(action.tripId, action.call.tripStopId) { it.copy(eta = eta) } } ?: this
-    is Action.Trailers -> this
+    is Action.Hook, is Action.Drop, is Action.Hours -> this
 }
 
 private fun List<Trip>.have(action: Action): Boolean {
@@ -241,7 +323,7 @@ private fun List<Trip>.have(action: Action): Boolean {
     return when (action) {
         is Action.Arrive -> find(action.tripId, action.stopId)?.actualArrival != null
         is Action.Depart -> find(action.tripId, action.stopId)?.actualDeparture != null
-        is Action.CheckCall, is Action.Trailers -> false
+        is Action.CheckCall, is Action.Hook, is Action.Drop, is Action.Hours -> false
     }
 }
 
@@ -249,7 +331,7 @@ private fun List<Trip>.have(action: Action): Boolean {
 private fun List<Trip>.over(action: Action): Boolean = when (action) {
     is Action.Arrive -> none { it.id == action.tripId }
     is Action.Depart -> none { it.id == action.tripId }
-    is Action.CheckCall, is Action.Trailers -> false
+    is Action.CheckCall, is Action.Hook, is Action.Drop, is Action.Hours -> false
 }
 
 private fun List<Trip>.stop(tripId: String, stopId: String?, change: (TripStop) -> TripStop): List<Trip> = map { trip ->

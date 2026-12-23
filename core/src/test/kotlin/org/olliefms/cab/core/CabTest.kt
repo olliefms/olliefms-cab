@@ -9,12 +9,19 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
+import org.olliefms.sdk.models.FacilityTip
+import org.olliefms.sdk.models.FacilityTipPlace
 import org.olliefms.sdk.OllieJson
 import org.olliefms.sdk.models.Trip
 
@@ -38,6 +45,29 @@ class CabTest {
                         if (retired) MockResponse().setResponseCode(401)
                         else json("""{"token":"olldv_x","expiresAt":"2099-01-01T00:00:00Z"}""")
                     path == "/v1/me" -> json(self)
+                    path == "/v1/me/equipment" -> json(equipment())
+                    path == "/v1/me/equipment/trailers" -> {
+                        val body = request.body.readUtf8()
+                        hooks += body
+                        if ("nobody" in body) MockResponse().setResponseCode(400).setHeader("Content-Type", "application/problem+json")
+                            .setBody("""{"type":"https://olliefms.org/problems/validation","title":"No","status":400}""")
+                        else if (!taking) MockResponse().setResponseCode(503)
+                        else {
+                            office = Regex(""""(?:trailerId":"id|unitNumber":")([^"]+)""").findAll(body).map { it.groupValues[1] }.toList()
+                            if (answerLost) MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) else json("""{"truckId":"tr","trailerIds":[],"added":[]}""")
+                        }
+                    }
+                    path == "/v1/trips/t/tips" -> {
+                        tipReads++
+                        if (tipsDown) MockResponse().setResponseCode(500) else json("""{"tripId":"t","items":[]}""")
+                    }
+                    path == "/v1/hos/available" && hoursSlow -> json("{}").setHeadersDelay(3, java.util.concurrent.TimeUnit.SECONDS)
+                    path == "/v1/hos/available" && hoursLost -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
+                    path == "/v1/hos/available" -> json("""{"items":[{"driver":{"id":"d","name":"Dale Harris"},"now":{"driveMinutes":247,"windowMinutes":390,
+                        "cycleMinutes":2130,"breakMinutes":200,"drivableMinutes":200},"unusable":null,"entered":{"id":"h","driverId":"d","asOf":"2026-12-23T17:00:00Z",
+                        "status":"driving","driveMinutes":300,"windowMinutes":450,"cycleMinutes":2190,"breakMinutes":null,"restingSince":null,"recapMinutes":[],
+                        "split":null,"source":"device","notes":null,"createdBy":"p","createdAt":"2026-12-23T17:00:00Z"}},{"driver":{"id":"e","name":"Ana Ruiz"},"now":null,
+                        "unusable":"none","entered":null}],"nextCursor":null}""")
                     path == "/v1/trips" && tripsDown -> MockResponse().setResponseCode(500)
                     path == "/v1/trips" -> json("""{"items":${OllieJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(Trip.serializer()), trips)},"nextCursor":null}""")
                     refusing && path.startsWith("/v1/trips/t/stops/") -> MockResponse().setResponseCode(409)
@@ -52,6 +82,16 @@ class CabTest {
     }
     private val dir: File = Files.createTempDirectory("cab").toFile()
     private var time = Instant.parse("2026-12-23T18:00:00Z")
+    private var office = listOf("5312")
+    private var taking = false
+    private var answerLost = false
+    private var tipsDown = false
+    private var tipReads = 0
+    private var hoursSlow = false
+    private fun equipment() = """{"truck":null,"trailers":[${office.joinToString { """{"id":"id$it","unitNumber":"$it","plate":null,"plateState":null,
+        "vin":null,"inspectionDueOn":null,"registrationExpiresOn":null,"outOfService":false,"outOfServiceReason":null,"type":"dry_van"}""" }}]}"""
+    private val hooks = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private var hoursLost = false
 
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
     private fun cab() = Cab(PairedTablet(server.url("/").toString().trimEnd('/'), "dev", "Cab 1208", "s3cret"), dir, OkHttpClient(), { time })
@@ -122,6 +162,162 @@ class CabTest {
     }
 
     @Test
+    fun `trailers and hours show what the driver changed before it is sent`() = runBlocking {
+        self = """{"id":"p","kind":"device","roster":[{"driverProfileId":"d","name":"Dale Harris"},{"driverProfileId":"e","name":"Ana Ruiz"}]}"""
+        val cab = cab()
+        cab.sync()
+        assertEquals(listOf("5312"), cab.state.value.trailers.map { it.unit })
+        assertEquals(listOf<Long?>(247, null), cab.state.value.hours.map { it.drive })
+
+        cab.act(drop(cab.state.value.trailers.single(), cab.state.value.now))
+        cab.act(Action.Hook(Trailer.numbered("88")))
+        cab.act(cab.state.value.hours.last().enter("on_duty", 600, 700, 3_000, time))
+        val again = cab()
+        again.load()
+        assertEquals(listOf("88"), again.state.value.trailers.map { it.unit })
+        assertEquals(listOf<Long?>(247, 600), again.state.value.hours.map { it.drive })
+    }
+
+    @Test
+    fun `a trailer change keeps what the office changed meanwhile`() = runBlocking {
+        val cab = cab()
+        cab.sync()
+        cab.act(Action.Hook(Trailer.numbered("88")))
+        cab.act(drop(cab.state.value.trailers.first(), null))
+        office = listOf("7001")
+        time = time.plusSeconds(8)
+        cab.sync()
+        // Dropping 5312 is still to come: it waits for the hook, which got no answer.
+        assertEquals(listOf("""{"trailers":[{"trailerId":"id7001"},{"unitNumber":"88"}]}"""), hooks.toList())
+        assertEquals(listOf("7001", "88"), cab.state.value.trailers.map { it.unit })
+    }
+
+    @Test
+    fun `a trailer the server refuses does not take the next change with it`() = runBlocking {
+        val cab = cab()
+        cab.sync()
+        cab.act(Action.Hook(Trailer.numbered("nobody")))
+        cab.act(Action.Drop(cab.state.value.trailers.first(), "f1"))
+        time = time.plusSeconds(8)
+        cab.sync()
+        assertEquals("""{"trailers":[],"dropFacilityId":"f1"}""", hooks.last())
+        assertEquals("Hooking nobody not taken: No", cab.state.value.run { told(refused!!) })
+    }
+
+    @Test
+    fun `one already hooked or dropped is not asked for again`() = runBlocking {
+        val cab = cab()
+        cab.sync()
+        cab.act(Action.Hook(Trailer.numbered("5312")))
+        cab.act(Action.Drop(Trailer.numbered("9"), null))
+        time = time.plusSeconds(8)
+        cab.sync()
+        assertTrue(hooks.isEmpty())
+        assertEquals(0, cab.state.value.waiting)
+    }
+
+    @Test
+    fun `a trip is shown even when the reading after it is cut off`() = runBlocking {
+        hoursLost = true
+        val cab = cab()
+        cab.sync()
+        assertEquals("a", cab.state.value.now?.current?.id)
+    }
+
+    @Test
+    fun `a hook the server took is not made twice when its answer is lost`() = runBlocking {
+        taking = true
+        answerLost = true
+        val cab = cab()
+        cab.sync()
+        cab.act(Action.Hook(Trailer.numbered("88")))
+        time = time.plusSeconds(8)
+        cab.sync()
+        assertEquals(1, cab.state.value.waiting)
+        answerLost = false
+        // The HTTP client itself may have asked again, under the same key.
+        val asked = hooks.size
+        cab.act(drop(cab.state.value.trailers.last(), null))
+        time = time.plusSeconds(8)
+        cab.sync()
+        // The hook is seen to be done, so only the drop is asked for.
+        assertEquals(listOf("""{"trailers":[{"trailerId":"id5312"}]}"""), hooks.drop(asked))
+        assertEquals(listOf("5312"), cab.state.value.trailers.map { it.unit })
+        assertEquals(0, cab.state.value.waiting)
+    }
+
+    @Test
+    fun `two owners' trailers of one number can be on together, and the later one is dropped`() {
+        val fleet = Trailer.numbered("1234").copy(ref = OllieJson.parseToJsonElement("""{"trailerId":"a"}""") as kotlinx.serialization.json.JsonObject)
+        val new = Trailer.new("1234", "Landstar", "carrier", "reefer")
+        assertEquals(listOf(fleet, new), listOf(fleet).with(Action.Hook(new)))
+        assertEquals(listOf(fleet), listOf(fleet).with(Action.Hook(Trailer.numbered("1234"))))
+        val theirs = fleet.copy(ref = OllieJson.parseToJsonElement("""{"trailerId":"b"}""") as kotlinx.serialization.json.JsonObject)
+        assertEquals(listOf(fleet), listOf(fleet, theirs).with(Action.Drop(new, null)))
+        assertEquals(listOf(theirs), listOf(fleet, theirs).with(Action.Drop(fleet, null)))
+    }
+
+    @Test
+    fun `a trip shows while the hours are still being read`() = runBlocking {
+        self = """{"id":"p","kind":"device","tablet":{"hours":true}}"""
+        hoursSlow = true
+        val cab = cab()
+        val syncing = launch(Dispatchers.IO) { cab.sync() }
+        withTimeout(2_000) { cab.state.first { it.now != null } }
+        syncing.cancel()
+    }
+
+    @Test
+    fun `tips are read again soon after a failure, and seldom otherwise`() = runBlocking {
+        tipsDown = true
+        val cab = cab()
+        repeat(2) { cab.sync() }
+        assertEquals(2, tipReads)
+        tipsDown = false
+        repeat(3) { cab.sync() }
+        assertEquals(3, tipReads)
+        time = time.plusSeconds(300)
+        cab.sync()
+        assertEquals(4, tipReads)
+    }
+
+    @Test
+    fun `a rest under way keeps its beginning, and one in doubt starts anew`() {
+        val began = "2026-12-23T13:00:00Z"
+        val rest = HoursLeft("d", "Dale", 180, 240, 1_800, "off_duty", began, null, time.stamp())
+        fun HoursLeft.since(status: String, drive: Long, shift: Long, cycle: Long) = enter(status, drive, shift, cycle, time).hours.restingSince
+        assertEquals(began, rest.since("off_duty", 660, 840, 1_800))
+        assertEquals("2026-12-23T12:00:00Z", rest.copy(restingSince = "2026-12-23T12:00:00Z").since("off_duty", 660, 840, 1_800))
+        // Rounded to five minutes.
+        assertEquals(began, rest.copy(drive = 182, shift = 243).since("off_duty", 180, 240, 1_800))
+        assertEquals(listOf(null, null, null), listOf(rest.since("off_duty", 60, 240, 1_800), rest.since("driving", 180, 240, 1_800), rest.since("sleeper", 180, 240, 1_800)))
+        assertNull(rest.copy(drive = null, shift = null, cycle = null).since("off_duty", 660, 840, 1_800))
+
+        // Read four hours ago: the shift ran down through the rest.
+        val old = rest.copy(readAt = "2026-12-23T14:00:00Z")
+        assertEquals(began, old.since("off_duty", 180, 0, 1_800))
+        // More than there was: another rest came between, and maybe work.
+        assertNull(old.since("off_duty", 240, 300, 1_860))
+        // The office's clock is ahead.
+        assertEquals(time.stamp(), rest.copy(asOf = time.plusSeconds(25).stamp()).since("off_duty", 180, 240, 1_800))
+    }
+
+    @Test
+    fun `a tip that is only a place says so and can be opened`() {
+        val tip = FacilityTip(
+            id = "x", facilityId = "f", topic = "entrance", answer = null, text = null, place = FacilityTipPlace(35.1, -90.0), photoIds = emptyList(), source = "crew",
+            mine = false, canChange = false, myVote = null, status = "current", doubts = emptyList(), confirmations = 0, reports = 0,
+            lastConfirmedAt = "2026-12-22T12:00:00Z", checkedAt = null, createdAt = "2026-12-22T12:00:00Z",
+        )
+        assertEquals(Tip(false, "Entrance", "Confirmed yesterday", "geo:35.1,-90.0?q=35.1,-90.0(Entrance)"), tip.shown(time))
+    }
+
+    @Test
+    fun `minutes left move in fives within the rule`() {
+        assertEquals(listOf(250L, 240L, 660L, 0L), listOf(moveMinutes(247, 5, 660), moveMinutes(247, -5, 660), moveMinutes(640, 60, 660), moveMinutes(20, -60, 660)))
+    }
+
+    @Test
     fun `a refusal about a trip that is over is not shown`() = runBlocking {
         val cab = cab()
         cab.sync()
@@ -162,8 +358,17 @@ class CabTest {
     }
 
     @Test
+    fun `with only trailers on, the tablet still knows where one is dropped`() = runBlocking {
+        self = """{"id":"p","kind":"device","tablet":{"trip":false,"checkCalls":false,"hours":false,"trailers":true}}"""
+        val cab = cab()
+        cab.sync()
+        assertEquals("a", cab.state.value.now?.current?.id)
+        assertEquals(listOf("5312"), cab.state.value.trailers.map { it.unit })
+    }
+
+    @Test
     fun `reads no trips when nothing on the tablet uses them`() = runBlocking {
-        self = """{"id":"p","kind":"device","tablet":{"trip":false,"checkCalls":false,"hours":false}}"""
+        self = """{"id":"p","kind":"device","tablet":{"trip":false,"checkCalls":false,"hours":false,"trailers":false}}"""
         val cab = cab()
         cab.sync()
         assertNull(cab.state.value.now)
