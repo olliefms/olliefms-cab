@@ -50,6 +50,7 @@ import org.olliefms.cab.core.TabletChoices
 import org.olliefms.cab.core.TabletSelf
 import org.olliefms.cab.core.Trailer
 import org.olliefms.cab.core.TripNow
+import org.olliefms.cab.ui.AboutScreen
 import org.olliefms.cab.ui.Bar
 import org.olliefms.cab.ui.CabTheme
 import org.olliefms.cab.ui.Doing
@@ -696,6 +697,28 @@ class ScreensTest {
         show { PairScreen(false, "Wrong or expired code", null, null) { did += it } }
         compose.onNodeWithText("Pair").assertIsNotEnabled()
         picture("pair-typed")
+    }
+
+    @Test
+    fun `about, with the licenses it comes with`() {
+        show { AboutScreen({ did += it }, { did += "close" }) }
+        picture("about")
+        press("Privacy")
+        press("License")
+        compose.onNodeWithText("GNU AFFERO GENERAL PUBLIC LICENSE", substring = true).assertExists()
+        press("Close")
+        press("Other licenses")
+        compose.onNodeWithText("OkHttp", substring = true).assertExists()
+        press("Close")
+        press("Close")
+        assertEquals(listOf("https://olliefms.org/privacy/cab", "close"), did)
+    }
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `about beside a GPS app`() {
+        show { AboutScreen({ did += it }, {}) }
+        picture("about-split")
     }
 
     @Test

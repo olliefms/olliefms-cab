@@ -61,6 +61,7 @@ import org.olliefms.cab.core.checkCall
 import org.olliefms.cab.core.geo
 import org.olliefms.cab.core.shut
 import org.olliefms.cab.core.told
+import org.olliefms.cab.ui.AboutScreen
 import org.olliefms.cab.ui.Bar
 import org.olliefms.cab.ui.CabTheme
 import org.olliefms.cab.ui.Doing
@@ -82,6 +83,7 @@ class MainActivity : ComponentActivity() {
     private val needs = mutableStateOf<List<Need>>(emptyList())
     private val later = mutableStateOf<Set<Need>>(emptySet())
     private val camera = mutableStateOf(false)
+    private val about = mutableStateOf(false)
     // The server, where the company's device manager says which.
     private val managed = mutableStateOf("")
 
@@ -176,7 +178,7 @@ class MainActivity : ComponentActivity() {
         when (val now = pairing) {
             Pairing.Loading -> Unit
             Pairing.Stuck -> Stuck()
-            Pairing.None -> Pairs()
+            Pairing.None -> if (about.value) About() else Pairs()
             is Pairing.Done -> {
                 val state by now.cab.state.collectAsStateWithLifecycle()
                 val need = needs.value.firstOrNull { it !in later.value }
@@ -184,6 +186,7 @@ class MainActivity : ComponentActivity() {
                 when {
                     // First, so that nothing opens the keyboard on the road.
                     truck.driving -> Main(now.cab, state, truck)
+                    about.value -> About()
                     state.removed -> Pairs()
                     need != null -> SetupScreen(need, { allow(need) }, { later.value += need })
                     else -> Main(now.cab, state, truck)
@@ -191,6 +194,9 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    @Composable
+    private fun About() = AboutScreen({ show(Intent(Intent.ACTION_VIEW, it.toUri())) }) { about.value = false }
 
     @Composable
     private fun Stuck() {
@@ -246,6 +252,7 @@ class MainActivity : ComponentActivity() {
             } else null,
             if (packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) ({ ask(arrayOf(Manifest.permission.CAMERA)) }) else null,
             managed.value,
+            { about.value = true },
             pair,
         )
     }
@@ -323,7 +330,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         Column(Modifier.fillMaxSize()) {
-            Bar(state, truck, now)
+            Bar(state, truck, now, if (truck.driving) null else ({ about.value = true }))
             if (truck.driving) {
                 DrivingScreen(state, now, if (truck.lost) app::parked else null)
             }
