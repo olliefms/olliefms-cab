@@ -16,6 +16,7 @@ android {
         targetSdk = 36
         versionCode = 2
         versionName = "0.1.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildFeatures {
@@ -71,6 +72,12 @@ dependencies {
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.82.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.82.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+
+    // These run on a real Android, whose own library differs from Java's.
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    androidTestImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
 }
 
 tasks.withType<Test>().configureEach {

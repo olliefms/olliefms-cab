@@ -222,6 +222,7 @@ class MainActivity : ComponentActivity() {
                 // Not this screen's scope: the answer comes once, and turning the tablet must not lose it.
                 val work = app.scope.async { app.pairWith(link) }
                 work.invokeOnCompletion { e ->
+                    if (e != null) Log.e("Cab", "Pairing failed: ${trace(e)}")
                     runOnUiThread {
                         busy = false
                         problem = e?.let(::said)
@@ -259,6 +260,11 @@ class MainActivity : ComponentActivity() {
         e is OllieApiException && e.status == 404 -> "This server cannot pair tablets yet"
         e is OllieException -> "No answer from the server"
         else -> "Pairing failed"
+    }
+
+    // Without the messages: one about an answer that cannot be read may quote the secret in it.
+    private fun trace(e: Throwable): String = generateSequence(e) { it.cause }.take(5).joinToString("\nCaused by: ") {
+        "${it.javaClass.name}\n${it.stackTrace.joinToString("\n") { at -> "    at $at" }}"
     }
 
     @Composable
