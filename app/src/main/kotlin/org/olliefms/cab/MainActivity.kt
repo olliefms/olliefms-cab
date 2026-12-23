@@ -280,9 +280,12 @@ class MainActivity : ComponentActivity() {
         val doing = remember(cab) {
             object : Doing {
                 override fun act(action: Action, said: String) {
+                    // Not this screen's scope: closing the app just after pressing must not lose it.
+                    val work = app.scope.async { cab.act(action) }
+                    // Said only once it is on the disk.
                     lifecycleScope.launch {
                         done = try {
-                            cab.act(action) to said
+                            work.await() to said
                         } catch (e: IOException) {
                             Log.e("Cab", "An action could not be saved", e)
                             null to "Not saved. The tablet's storage may be full."
@@ -292,7 +295,7 @@ class MainActivity : ComponentActivity() {
 
                 override fun checkCall(now: TripNow, status: CallStatus, reason: String?, eta: Instant?) {
                     val at = app.truck.value
-                    act(checkCall(now, status, reason, eta, app.now(), at.lat, at.lng), "Check call sent")
+                    act(checkCall(now, status, reason, eta, app.now(), at.lat, at.lng), "Check call saved")
                 }
 
                 override fun now(): Instant = app.now()
