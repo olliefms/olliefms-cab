@@ -116,7 +116,9 @@ Update your OllieFMS server before the tablets.
 - Someone who takes it out of management with the tablet maker's own tools.
 
 In OllieFMS, Settings, Truck tablets shows when each one was last seen, its
-battery, and whether it has power.
+battery, and whether it has power. The server also
+[tells the office when a tablet goes quiet](https://github.com/olliefms/olliefms-server/blob/main/docs/operations/truck-tablets.md#a-tablet-that-goes-quiet),
+after four hours by default for one with power on a dispatched trip.
 
 ## How this is tested
 
