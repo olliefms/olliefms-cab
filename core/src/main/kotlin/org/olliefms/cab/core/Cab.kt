@@ -40,6 +40,7 @@ import org.olliefms.sdk.RetryPolicy
 import org.olliefms.sdk.auth.DeviceCredential
 import org.olliefms.sdk.auth.TokenProvider
 import org.olliefms.sdk.models.AvailableTrailer
+import org.olliefms.sdk.models.HosPlanWarningsItemCodeValues
 import org.olliefms.sdk.models.PermitBook
 import org.olliefms.sdk.models.TabletHealth
 import org.olliefms.sdk.models.TabletVersions
@@ -49,9 +50,6 @@ import org.olliefms.sdk.models.TripTipsItemsItem
 import org.olliefms.sdk.orNull
 import org.olliefms.sdk.positions.FilePositionQueue
 import org.olliefms.sdk.positions.PositionReporter
-
-/** Miles by road to a stop, from where the server last saw the truck. */
-data class Miles(val stopId: String, val miles: Double, val at: Instant)
 
 /** What the screens show. */
 data class CabState(
@@ -67,6 +65,7 @@ data class CabState(
     /** The oldest action the server would not take and nobody has dismissed. */
     val refused: Refused? = null,
     val miles: Miles? = null,
+    val estimate: Estimate? = null,
     /** On the truck, front to back, with changes not sent yet. */
     val trailers: List<Trailer> = emptyList(),
     /** For each seated driver. */
@@ -81,9 +80,10 @@ data class CabState(
 ) {
     val now: TripNow? get() = TripNow.of(trips)
 
-    /** "162 mi", or null when it is not known or too old to trust. */
+    /** "162 mi left", or "1.4 mi left" when close; null when it is not known or too old to trust. */
     fun milesTo(stop: TripStop, now: Instant): String? =
-        miles?.takeIf { it.stopId == stop.id && Duration.between(it.at, now) < MILES_LAST }?.let { "${it.miles.roundToLong()} mi" }
+        miles?.takeIf { it.stopId == stop.id && Duration.between(it.at, now) < MILES_LAST }
+            ?.let { "${if (it.miles < 9.95) (it.miles * 10).roundToLong() / 10.0 else it.miles.roundToLong()} mi left" }
 
     /** What drivers say of the stop, hazards first. */
     fun tipsAt(stop: TripStop, now: Instant): List<Tip> = tips.filter { stop.id in it.stopIds }.flatMap { it.tips }.map { it.shown(now) }
@@ -252,14 +252,14 @@ class Cab(
         }
     }
 
-    /** Sends what is due, then reads this tablet and its trips, and with [miles] how far the next stop is. */
+    /** Sends what is due, then reads this tablet and its trips, and with [miles] how far the next stop is and when the truck should be there. */
     suspend fun sync(miles: Boolean = false) {
         syncing.withLock {
             read()
             if (mutable.value.run { online && !removed }) sendHealth()
         }
         // Last, with the screen up to date: the routing service can be slow.
-        if (miles && mutable.value.run { online && !removed }) readMiles(known.trips)
+        if (miles && mutable.value.run { online && !removed }) readWay(known.trips)
     }
 
     private suspend fun read() {
@@ -419,18 +419,27 @@ class Cab(
     }
 
     // Only worth showing: a server without a routing service, or one that is slow, changes nothing else.
-    private suspend fun readMiles(trips: List<Trip>) {
+    private suspend fun readWay(trips: List<Trip>) {
         val trip = TripNow.of(trips) ?: return
-        val read = try {
-            val route = withTimeoutOrNull(10_000) { client.trips.route(trip.trip.id, RequestOptions(retry = RetryPolicy.NONE)) } ?: return
-            val leg = route.legs.firstOrNull { it.progress == "current" }
-            val left = route.truck?.milesToNextStop
-            val at = route.truck?.recordedAt?.instant()
-            if (leg == null || left == null || at == null) null else Miles(leg.stopId, left, at)
-        } catch (_: OllieException) {
-            return
+        val route = asked { client.trips.route(trip.trip.id, NO_RETRY) } ?: return
+        val truck = route.truck
+        val at = truck?.recordedAt?.instant()
+        val stopId = route.legs.firstOrNull { it.progress == "current" }?.stopId
+        if (at == null || stopId == null) return mutable.update { it.copy(miles = null, estimate = null) }
+        val plan = if (known.self.tablet.hours) asked { client.trips.hoursPlan(trip.trip.id, options = NO_RETRY) } else null
+        val byRoad = truck.milesToNextStop
+        // Too far off the route for its miles, the plan still has some, from the same place.
+        val miles = byRoad ?: plan?.takeIf { p -> p.warnings.none { it.code == HosPlanWarningsItemCodeValues.PROGRESS_ESTIMATED } }
+            ?.stops?.firstOrNull()?.takeIf { it.tripStopId == stopId }?.miles
+        mutable.update {
+            it.copy(miles = byRoad?.let { left -> Miles(stopId, left, at) }, estimate = miles?.let { left -> estimate(stopId, left, at, plan) })
         }
-        mutable.update { it.copy(miles = read) }
+    }
+
+    private suspend fun <T : Any> asked(read: suspend () -> T): T? = try {
+        withTimeoutOrNull(10_000) { read() }
+    } catch (_: OllieException) {
+        null
     }
 
     // One at a time, or a slower one could put back what a later one took away.
@@ -468,6 +477,7 @@ class Cab(
     }
 }
 
+private val NO_RETRY = RequestOptions(retry = RetryPolicy.NONE)
 private val TIPS_LAST: Duration = Duration.ofMinutes(5)
 // Less than the usual turn, so that one a little early does not put it off for another.
 private val HEALTH_LAST: Duration = Duration.ofMinutes(4)

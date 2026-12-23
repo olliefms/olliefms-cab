@@ -36,6 +36,7 @@ class CabTest {
     private var refusing = false
     private var refusal = "stop-order"
     private var route: String? = null
+    private var plan: String? = null
     private var self = """{"id":"p","kind":"device","truck":{"id":"tr","unitNumber":"1208"},
         "roster":[{"driverProfileId":"d","name":"Dale Harris"}],"tablet":{"hours":false,"locationOffCharger":"paused"}}"""
     private val server = MockWebServer().apply {
@@ -99,6 +100,7 @@ class CabTest {
                     path == "/v1/trips" -> json("""{"items":${OllieJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(Trip.serializer()), trips)},"nextCursor":null}""").also { reads += "trips" }
                     refusing && path.startsWith("/v1/trips/t/stops/") -> MockResponse().setResponseCode(409)
                         .setHeader("Content-Type", "application/problem+json").setBody("""{"type":"https://olliefms.org/problems/$refusal","title":"Stops out of order","status":409}""")
+                    path == "/v1/trips/t/hours-plan" -> plan?.let(::json) ?: MockResponse().setResponseCode(409)
                     path == "/v1/trips/t/route" -> route?.let(::json) ?: MockResponse().setResponseCode(500)
                     path.startsWith("/v1/trips/t/stops/") -> json(OllieJson.encodeToString(Trip.serializer(), trips[0]))
                     else -> MockResponse().setResponseCode(404)
@@ -609,17 +611,73 @@ class CabTest {
         assertEquals(listOf(null, null, null), listOf(null, "green", "#fff").map { mainColor(it, night) })
     }
 
+    private fun leg(stop: String, progress: String) =
+        """{"fromStopId":null,"stopId":"$stop","loaded":true,"kind":"road","progress":"$progress","miles":null,"hazmat":"none","issue":null,"driven":null,"ahead":null}"""
+
+    private fun away(miles: String) = """{"provider":"valhalla","status":"ready","attribution":null,"legs":[${leg("a", "current")},${leg("b", "ahead")}],
+        "truck":{"recordedAt":"$time","onRoute":true,"milesFromRoute":0,"milesToNextStop":$miles}}"""
+
+    @Test
+    fun `when the truck should be there, from where it is`() = runBlocking {
+        self = self.replace("\"hours\":false", "\"hours\":true")
+        fun planned(warning: String = "no_hours", pause: Long = 0) = """{"verdict":"unknown","notice":"","plannedAt":"$time","timezone":"America/Chicago","averageSpeedMph":50,"drivers":[],"after":[],
+            "startAt":"$time","finishAt":"$time","miles":5,"drivingMinutes":6,"cycleStrategy":null,"leaveBy":null,"splitSleeper":false,"splitSuggestion":null,
+            "stops":[{"tripStopId":"a","name":"a","arriveAt":"${time.plusSeconds(90_000)}","departAt":"${time.plusSeconds(95_000)}","appointmentStart":null,"appointmentEnd":null,"lateMinutes":0,"miles":20,"hoursOnArrival":[]}],
+            "events":[{"type":"pre_trip","from":"$time","to":"${time.plusSeconds(900)}","driver":0,"stop":null,"miles":0,"milesToStop":5},
+            {"type":"rest","from":"$time","to":"${time.plusSeconds(pause)}","driver":null,"stop":null,"miles":0,"milesToStop":5},
+            {"type":"rest","from":"${time.plusSeconds(95_000)}","to":"${time.plusSeconds(99_000)}","driver":null,"stop":null,"miles":0,"milesToStop":0}],
+            "warnings":[{"code":"$warning","message":""}]}"""
+        val cab = cab()
+        fun there(after: Long = 0, driving: Boolean = true) = cab.state.value.run { eta(now!!.ahead!!, time.plusSeconds(after), driving) }
+        cab.sync(miles = true)
+        assertNull(there())
+        // Counted from where and when it was seen; never in the past, and gone when long overdue.
+        route = away("5.0")
+        plan = planned()
+        cab.sync(miles = true)
+        assertEquals(time.plusSeconds(600), there())
+        assertEquals(time.plusSeconds(700), there(700))
+        assertNull(there(1_300))
+        // The rest before the stop counts, not the one after it, and not on old hours.
+        plan = planned(pause = 36_000)
+        cab.sync(miles = true)
+        assertEquals(time.plusSeconds(36_600), there())
+        plan = planned("hours_aged", 36_000)
+        cab.sync(miles = true)
+        assertEquals(time.plusSeconds(600), there())
+        // Off the route, by the plan's miles; with none, nothing is made up.
+        route = away("null")
+        plan = planned()
+        cab.sync(miles = true)
+        assertEquals(1_200 + (10 / 55.0 * 3_600).toLong() + 1, java.time.Duration.between(time, there()).seconds)
+        plan = null
+        cab.sync(miles = true)
+        assertNull(there())
+        // Without a plan, what the law asks of a rested driver.
+        route = away("505")
+        cab.sync(miles = true)
+        assertEquals(1_200 + 32_400 + 1_800, java.time.Duration.between(time, there()).seconds)
+        // Told later than that, a standing truck keeps to it.
+        trips = listOf(trip("t", "in_transit", stop("a", 1).copy(eta = "${time.plusSeconds(80_000)}"), stop("b", 2)))
+        route = away("5.0")
+        cab.sync(miles = true)
+        assertEquals(listOf(600L, 80_000L), listOf(true, false).map { java.time.Duration.between(time, there(driving = it)).seconds })
+        // The server has no word on the way: the last stands.
+        route = null
+        cab.sync(miles = true)
+        assertEquals(time.plusSeconds(600), there())
+    }
+
     @Test
     fun `miles to the next stop, while they are fresh`() = runBlocking {
         val cab = cab()
         cab.sync(miles = true)
         assertTrue(cab.state.value.online && cab.state.value.miles == null)
-        fun leg(stop: String, progress: String) = """{"fromStopId":null,"stopId":"$stop","loaded":true,"kind":"road","progress":"$progress","miles":null,"hazmat":"none","issue":null,"driven":null,"ahead":null}"""
-        route = """{"provider":"valhalla","status":"ready","attribution":null,"legs":[${leg("a", "current")},${leg("b", "ahead")}],
-            "truck":{"recordedAt":"$time","onRoute":true,"milesFromRoute":0,"milesToNextStop":161.6}}"""
+        route = away("161.6")
         cab.sync(miles = true)
         val s = cab.state.value
-        assertEquals("162 mi", s.milesTo(s.now!!.stops[0], time.plusSeconds(500)))
+        assertEquals("1.4 mi left", s.copy(miles = Miles("a", 1.41, time)).milesTo(s.now!!.stops[0], time))
+        assertEquals("162 mi left", s.milesTo(s.now!!.stops[0], time.plusSeconds(500)))
         assertNull(s.milesTo(s.now!!.stops[1], time))
         assertNull(s.milesTo(s.now!!.stops[0], time.plusSeconds(601)))
     }

@@ -42,6 +42,7 @@ import org.olliefms.cab.core.appointment
 import org.olliefms.cab.core.arrivedAt
 import org.olliefms.cab.core.clock
 import org.olliefms.cab.core.details
+import org.olliefms.cab.core.eta
 import org.olliefms.cab.core.etaAt
 import org.olliefms.cab.core.handling
 import org.olliefms.cab.core.kind
@@ -102,7 +103,7 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
                     tab == Tab.PERMITS -> PapersPage(state, now, doing)
                     trip == null -> Words("No trip", if (narrow) 56 else 72)
                     tab == Tab.TRIP -> TripPage(state, trip, now, doing)
-                    else -> CallPage(trip, now) { status, reason, eta ->
+                    else -> CallPage(trip, trip.ahead?.let { state.eta(it, now, driving = false) }, now) { status, reason, eta ->
                         doing.checkCall(trip, status, reason, eta)
                         picked = Tab.TRIP
                     }
@@ -137,10 +138,10 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
 @Composable
 private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing) {
     val stop = trip.current ?: return
-    if (LocalNarrow.current) return StopPage(trip, stop, state.milesTo(stop, now), state.tipsAt(stop, now), now, doing, Modifier.fillMaxSize())
+    if (LocalNarrow.current) return StopPage(trip, stop, state.eta(stop, now, driving = false), state.milesTo(stop, now), state.tipsAt(stop, now), now, doing, Modifier.fillMaxSize())
     val p = LocalPalette.current
     Row(Modifier.fillMaxSize(), Arrangement.spacedBy(32.dp)) {
-        StopPage(trip, stop, state.milesTo(stop, now), state.tipsAt(stop, now), now, doing, Modifier.weight(3f).fillMaxHeight())
+        StopPage(trip, stop, state.eta(stop, now, driving = false), state.milesTo(stop, now), state.tipsAt(stop, now), now, doing, Modifier.weight(3f).fillMaxHeight())
         Column(Modifier.weight(2f)) {
             Words("Trip ${trip.trip.tripNumber}", 24, Modifier.padding(bottom = 6.dp), p.dim, FontWeight.Bold)
             // The stop before, this one and those after, as many as fit.
@@ -152,7 +153,8 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
                         .padding(horizontal = 16.dp, vertical = 13.dp),
                 ) {
                     val ink = if (left) p.dim else p.ink
-                    Words(s.place.ifBlank { s.name }, 26, color = ink, weight = FontWeight.Bold)
+                    Words(s.name, 26, color = ink, weight = FontWeight.Bold)
+                    listOf(s.street, s.town).filter { it.isNotBlank() }.forEach { Words(it, 21, color = ink, weight = FontWeight.SemiBold) }
                     Words(listOfNotNull(s.kind, if (left) "left" else s.appointment(now)).joinToString(", "), 21, color = ink, weight = FontWeight.SemiBold)
                 }
             }
@@ -162,10 +164,10 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
     }
 }
 
-private const val SHOWN = 7
+private const val SHOWN = 4
 
 @Composable
-private fun StopPage(trip: TripNow, stop: TripStop, miles: String?, tips: List<Tip>, now: Instant, doing: Doing, modifier: Modifier) {
+private fun StopPage(trip: TripNow, stop: TripStop, eta: Instant?, miles: String?, tips: List<Tip>, now: Instant, doing: Doing, modifier: Modifier) {
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
     val arrived = stop.arrivedAt()
@@ -184,7 +186,6 @@ private fun StopPage(trip: TripNow, stop: TripStop, miles: String?, tips: List<T
                         if (arrived == null && miles != null) Words(miles, 26)
                     }
                 }
-                val eta = stop.etaAt()
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     val each = Modifier.weight(1f)
                     val due = stop.appointment(now) ?: if (stop.unscheduled) "Not set" else null
@@ -261,13 +262,15 @@ private val REASONS = listOf(
 private val STEPS = listOf("−1 h" to -60L, "−15 min" to -15L, "+15 min" to 15L, "+1 h" to 60L)
 
 @Composable
-private fun CallPage(trip: TripNow, now: Instant, send: (CallStatus, String?, Instant?) -> Unit) {
+private fun CallPage(trip: TripNow, known: Instant?, now: Instant, send: (CallStatus, String?, Instant?) -> Unit) {
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
     var status by rememberSaveable { mutableStateOf(CallStatus.ON_SCHEDULE) }
     var reason by rememberSaveable { mutableStateOf<String?>(null) }
     // Epoch seconds; null while the driver has left the ETA alone.
     var moved by rememberSaveable(trip.ahead?.id) { mutableStateOf<Long?>(null) }
+    val ahead = trip.ahead
+    val eta = moved?.let(Instant::ofEpochSecond) ?: known
     val gap = if (narrow) 10.dp else 16.dp
     Column(Modifier.fillMaxSize(), Arrangement.spacedBy(gap)) {
         Rest(gap) {
@@ -277,16 +280,14 @@ private fun CallPage(trip: TripNow, now: Instant, send: (CallStatus, String?, In
             if (status == CallStatus.DELAYED) {
                 Choices(REASONS.map { (label, word) -> word to if (narrow && word == "shipper_receiver") "Facility" else label }, reason, 3, if (narrow) 60.dp else 72.dp) { reason = it }
             }
-            val ahead = trip.ahead
             if (ahead != null) {
-                val eta = moved?.let(Instant::ofEpochSecond) ?: ahead.etaAt()
                 val card = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.card).padding(if (narrow) 14.dp else 20.dp, 14.dp)
                 val told: @Composable () -> Unit = {
                     Column {
                         Words("ETA ${ahead.place.ifBlank { ahead.name }}", 22, color = p.dim, weight = FontWeight.Bold)
                         Words(eta?.let { clock(it, ahead.timezone, now) } ?: "Not set", 44)
                         val margin = margin(eta?.let(ahead::lateBy))
-                        if (margin != null) Words(if (margin.first == "On time") "On time" else "${margin.second} ${margin.first.lowercase()}", 22, color = margin.third, weight = FontWeight.Bold)
+                        if (margin != null) Words(margin.first, 22, color = margin.second, weight = FontWeight.Bold)
                     }
                 }
                 val steps: @Composable (Modifier) -> Unit = { each ->
@@ -303,8 +304,9 @@ private fun CallPage(trip: TripNow, now: Instant, send: (CallStatus, String?, In
                 }
             }
         }
+        // What the driver sees is what the office is told.
         Press(
-            "Send", { send(status, reason, moved?.let(Instant::ofEpochSecond)) }, Modifier.fillMaxWidth(), if (narrow) 84.dp else 104.dp, 36,
+            "Send", { send(status, reason, eta?.takeIf { it != ahead?.etaAt() }?.let { moveEta(it, 0, now) }) }, Modifier.fillMaxWidth(), if (narrow) 84.dp else 104.dp, 36,
             main = true, enabled = status != CallStatus.DELAYED || reason != null,
         )
     }
