@@ -45,6 +45,10 @@ A see-through PNG looks best. Every 5 minutes it also reports its battery,
 whether it has power, its app and Android versions, and how much it has still to
 send.
 
+What the tablet sends can't be recorded now and opened later by a quantum
+computer, if the proxy in front of your server can do its part:
+[check it](https://github.com/olliefms/olliefms-server/blob/main/docs/operations/encryption.md).
+
 While the truck moves, the screen shows only the next stop, and no setting
 changes that. Stopped, it shows what other drivers said about the stop, hazards
 first. If the GPS is lost for five minutes, a "Parked" button lets the

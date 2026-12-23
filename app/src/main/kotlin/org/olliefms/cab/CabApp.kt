@@ -50,7 +50,7 @@ data class Truck(
 class CabApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val http: OkHttpClient by lazy {
-        OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS)
+        OkHttpClient.Builder().postQuantum().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 chain.proceed(chain.request().newBuilder().header("User-Agent", "OllieFMS-Cab/${BuildConfig.VERSION_NAME}").build())
             }
