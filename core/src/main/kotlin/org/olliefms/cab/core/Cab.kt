@@ -441,7 +441,7 @@ class Cab(
         val miles = byRoad ?: plan?.takeIf { p -> p.warnings.none { it.code == HosPlanWarningsItemCodeValues.PROGRESS_ESTIMATED } }
             ?.stops?.firstOrNull()?.takeIf { it.tripStopId == stopId }?.miles
         mutable.update {
-            it.copy(miles = byRoad?.let { left -> Miles(stopId, left, at) }, estimate = miles?.let { left -> estimate(stopId, left, null, at, plan) })
+            it.copy(miles = byRoad?.let { left -> Miles(stopId, left, at) }, estimate = miles?.let { left -> estimate(stopId, left, truck.minutesToNextStop.takeIf { byRoad != null }, at, plan) })
         }
     }
 

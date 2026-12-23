@@ -619,8 +619,8 @@ class CabTest {
     private fun leg(stop: String, progress: String) =
         """{"fromStopId":null,"stopId":"$stop","loaded":true,"kind":"road","progress":"$progress","miles":null,"hazmat":"none","issue":null,"driven":null,"ahead":null}"""
 
-    private fun away(miles: String) = """{"provider":"valhalla","status":"ready","attribution":null,"legs":[${leg("a", "current")},${leg("b", "ahead")}],
-        "truck":{"recordedAt":"$time","onRoute":true,"milesFromRoute":0,"milesToNextStop":$miles}}"""
+    private fun away(miles: String, minutes: Int? = null) = """{"provider":"valhalla","status":"ready","attribution":null,"legs":[${leg("a", "current")},${leg("b", "ahead")}],
+        "truck":{"recordedAt":"$time","onRoute":true,"milesFromRoute":0,"milesToNextStop":$miles${minutes?.let { ""","minutesToNextStop":$it""" }.orEmpty()}}}"""
 
     @Test
     fun `when the truck should be there, from where it is`() = runBlocking {
@@ -636,6 +636,11 @@ class CabTest {
         fun there(after: Long = 0, driving: Boolean = true) = cab.state.value.run { eta(now!!.ahead!!, time.plusSeconds(after), driving) }
         cab.sync(miles = true)
         assertNull(there())
+        // The router's own time beats the rule of thumb, and breaks come on top.
+        route = away("5.0", minutes = 17)
+        plan = planned(pause = 1_800)
+        cab.sync(miles = true)
+        assertEquals(time.plusSeconds(17 * 60 + 1_800), there())
         // Counted from where and when it was seen; never in the past, and gone when long overdue.
         route = away("5.0")
         plan = planned()

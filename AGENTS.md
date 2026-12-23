@@ -16,7 +16,7 @@ The design record, with the reasons, is https://claude.ai/artifact/RSjKocoLeyRxF
     The company's logo is kept the same way.
   - `Cab.kt`: a paired tablet, tying these together with the server and what is saved on disk.
     A sync asks for the server's versions first and reads only what differs; `listen` makes one happen at once.
-  - `Way.kt`: miles left and the live ETA. The server's plan gives only the breaks and rests; the time counts from the last position.
+  - `Way.kt`: miles left and the live ETA. The driving time is the router's, or a rule of thumb without one. The server's plan gives only the breaks and rests; the time counts from the last position.
   - `Brand.kt`: the company's own colour, moved until it can be seen by night and by day.
   - `Tablet.kt`: the company's choices, and calls the SDK does not have yet.
   - `Outbox.kt`: keeps what the driver did until the server has it.
@@ -33,6 +33,7 @@ The design record, with the reasons, is https://claude.ai/artifact/RSjKocoLeyRxF
 - **Nothing to press or read while driving** except the next stop. No setting turns that off.
 - **Nothing the driver did is lost.** Every change goes through `Outbox`, with its own time and one idempotency key.
   Location goes through the SDK's `PositionReporter`.
+- **A closed or suspended company is not a refusal** (`shut()` in `Outbox.kt`): keep all that waits, stay paired, ask every 5 minutes.
 - **Features follow the company's choices** from `GET /v1/me`, never a guess from scopes.
 - **Hours are planning only.** Never call them a log or a record of duty status.
 - **Times show on the stop's own clock.**
