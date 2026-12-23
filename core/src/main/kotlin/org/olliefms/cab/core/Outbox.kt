@@ -140,6 +140,18 @@ class Outbox(
     /** What the server refused, oldest first, until [dismiss]ed. */
     suspend fun refused(): List<Refused> = locked { names(REFUSED).mapNotNull(::readRefused) }
 
+    /** Counts the server's faults afresh: the days a company is closed are no days its server failed. */
+    suspend fun forgive(): Unit = locked {
+        for (name in names()) {
+            val queued = read(name)?.takeIf { it.failingSince != null } ?: continue
+            try {
+                save(name, JSON.encodeToString(Queued.serializer(), queued.copy(failingSince = null)))
+            } catch (_: IOException) {
+                return@locked // A full disk: the next turn tries again.
+            }
+        }
+    }
+
     suspend fun dismiss(key: String): Unit = locked {
         names(REFUSED).filter { readRefused(it)?.queued?.key == key }.forEach { File(directory, it).delete() }
     }
@@ -160,13 +172,7 @@ class Outbox(
                 } catch (e: OllieApiException) {
                     when {
                         // It works again once the company is opened again, and nothing may be lost until then.
-                        e.shut() != null -> {
-                            // The days it is closed are no days the server failed.
-                            if (queued.failingSince != null) {
-                                locked { save(name, JSON.encodeToString(Queued.serializer(), queued.copy(failingSince = null))) }
-                            }
-                            throw e
-                        }
+                        e.shut() != null -> throw e
                         // The server took it before, and what it asks of a repeat has changed since.
                         e.code == "idempotency-mismatch" -> onSent(queued)
                         e.isFinal() || e.isFault() && lasting(queued) -> locked {

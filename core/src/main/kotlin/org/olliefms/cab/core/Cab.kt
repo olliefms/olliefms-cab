@@ -6,7 +6,6 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Duration
 import java.time.Instant
-import java.util.concurrent.TimeUnit
 import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -112,7 +111,7 @@ class Cab(
 ) {
     private val client = OllieClient(paired.server, auth, http)
     // A page that stalls is given up soon: until then, a tablet moved to another truck could not start there.
-    private val scans = OllieClient(paired.server, auth, http.newBuilder().readTimeout(15, TimeUnit.SECONDS).build())
+    private val scans = OllieClient(paired.server, auth, http, timeoutMillis = 15_000)
     private val saved = File(directory, "last.json")
     private val syncing = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -211,9 +210,14 @@ class Cab(
         wake.trySend(Unit)
     }
 
-    /** Syncs now if the last time is [after] or longer ago: on battery the tablet sleeps through its turns, until a fix wakes it. */
-    fun catchUp(after: Duration) {
-        if (Duration.between(syncedAt ?: return, now()).abs() >= after) hurry()
+    /**
+     * Syncs now if the last time is [after] or longer ago: on battery the tablet sleeps through its turns, until a
+     * fix wakes it. True when it does, for the caller to keep the tablet awake meanwhile.
+     */
+    fun catchUp(after: Duration): Boolean {
+        val due = syncedAt?.let { Duration.between(it, now()).abs() >= after } == true
+        if (due) hurry()
+        return due
     }
 
     /** Says how the tablet is doing. The office hears of it every 5 minutes, and at once when power comes or goes. */
@@ -340,6 +344,7 @@ class Cab(
             // The disk: what is shown stays, and a later turn tries again.
             failures++
         }
+        if (mutable.value.shut != null) outbox.forgive()
         show()
     }
 

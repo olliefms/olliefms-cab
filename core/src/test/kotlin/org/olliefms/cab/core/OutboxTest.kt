@@ -177,6 +177,23 @@ class OutboxTest {
     }
 
     @Test
+    fun `days the company was closed do not count as the server failing`() = runBlocking {
+        val box = outbox()
+        box.add(arrive("a"), Action.Arrive("other", "c", "2026-12-23T18:00:00Z"))
+        time = time.plusSeconds(8)
+        repeat(2) { server.enqueue(problem(500, "internal")) }
+        assertFailsWith<OllieException> { box.flush() }
+        time = time.plusSeconds(200_000)
+        server.enqueue(problem(403, "company-closed"))
+        assertFailsWith<OllieException> { box.flush() }
+        box.forgive()
+        repeat(2) { server.enqueue(problem(500, "internal")) }
+        assertFailsWith<OllieException> { box.flush() }
+        assertEquals(2, box.waiting().size)
+        assertTrue(box.refused().isEmpty())
+    }
+
+    @Test
     fun `a damaged file is set aside`() = runBlocking {
         val box = outbox()
         box.add(arrive("a"))

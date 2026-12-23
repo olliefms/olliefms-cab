@@ -36,12 +36,12 @@ in OllieFMS for the whole company or for one truck. Points and entries made
 without signal are kept on the tablet and sent later, with their own times.
 
 Changes made in the office reach the tablet within seconds while it is on power
-or on screen, and within 5 minutes otherwise, or up to 30 when it is parked on
+or on screen, and within 5 minutes otherwise, or up to 30 when it is on
 battery. If your reverse proxy buffers answers, let `/v1/me/changes/stream` through as you do `/v1/events/stream`.
 
 The tablet shows the company's logo and uses its main color for its main
 buttons, lighter or darker where it would be hard to see. Set both in OllieFMS.
-A see-through PNG looks best. Every 5 minutes, or up to 30 when it is parked on
+A see-through PNG looks best. Every 5 minutes, or up to 30 when it is on
 battery, it also reports its battery, whether it has power, its app and Android
 versions, and how much it has still to send.
 
