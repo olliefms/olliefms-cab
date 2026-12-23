@@ -259,6 +259,10 @@ class ScreensTest {
     fun `arriving and leaving`() {
         show(day = true) { StoppedScreen(state(arrived = true), now, doing) { Notice("Arrived 2:41 PM", "Undo", {}) } }
         compose.onNodeWithText("Current stop").assertExists()
+        press("Tolliver Foods")
+        compose.onNodeWithText("Next stop").assertExists()
+        press("Current stop")
+        SystemClock.sleep(1_000)
         press("Depart")
         assertEquals("2", (did.single() as Action.Depart).stopId)
         picture("trip-arrived-day")
@@ -326,7 +330,7 @@ class ScreensTest {
     }
 
     private fun done(name: String) {
-        val done = state().let { s -> s.copy(trips = s.trips.map { t -> t.copy(stops = t.stops!!.map { it.copy(actualDeparture = it.appointmentStart) }) }) }
+        val done = state().let { s -> s.copy(trips = s.trips.map { t -> t.copy(status = "dispatched", stops = t.stops!!.map { it.copy(actualDeparture = it.appointmentStart) }) }) }
         val driving = mutableStateOf(false)
         val shown = mutableStateOf(done)
         show { if (driving.value) DrivingScreen(shown.value, now) else StoppedScreen(shown.value, now, doing) }

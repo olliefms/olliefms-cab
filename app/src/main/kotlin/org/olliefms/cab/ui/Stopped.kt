@@ -182,7 +182,7 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
                         val ink = if (left) p.dim else p.ink
                         Words(s.name, 26, color = ink, weight = FontWeight.Bold)
                         listOf(s.street, s.town).filter { it.isNotBlank() }.forEach { Words(it, 21, color = ink, weight = FontWeight.SemiBold) }
-                        Words(listOfNotNull(s.kind, if (left) "left" else s.appointment(now)).joinToString(", "), 21, color = ink, weight = FontWeight.SemiBold)
+                        Words(listOfNotNull(s.kind, if (left) "left" else s.appointment(now)).joinToString(", "), 21, color = ink, weight = FontWeight.SemiBold, lines = 2)
                     }
                 }
             }
@@ -213,7 +213,7 @@ private fun StopPage(state: CabState, trip: TripNow, stop: TripStop, now: Instan
                 Column {
                     Row(Modifier.padding(bottom = 6.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
                         Badge(trip.placeOf(stop))
-                        Words(stop.handling, 24, color = p.dim, weight = FontWeight.Bold)
+                        Words(stop.handling, 24, color = p.dim, weight = FontWeight.Bold, lines = 2)
                     }
                     Words(stop.name, if (narrow) 40 else 50, lines = 2)
                     if (stop.street.isNotBlank()) Words(stop.street, 26, weight = FontWeight.SemiBold, lines = 2)
@@ -264,7 +264,7 @@ private fun StopPage(state: CabState, trip: TripNow, stop: TripStop, now: Instan
     }
 }
 
-/** A tick for a stop left, a full dot for the one to go to or at, a ring for one still to come. */
+/** A tick for a stop left, a full dot for the one the truck is at, a target for the next, a ring for one further on. */
 @Composable
 private fun Mark(standing: Standing, modifier: Modifier) {
     val p = LocalPalette.current
@@ -276,7 +276,11 @@ private fun Mark(standing: Standing, modifier: Modifier) {
                 drawLine(p.dim, Offset(size.width * 0.08f, size.height * 0.52f), turn, wide, StrokeCap.Round)
                 drawLine(p.dim, turn, Offset(size.width * 0.92f, size.height * 0.2f), wide, StrokeCap.Round)
             }
-            Standing.CURRENT, Standing.NEXT -> drawCircle(p.go)
+            Standing.CURRENT -> drawCircle(p.go)
+            Standing.NEXT -> {
+                drawCircle(p.go, size.minDimension / 2 - wide / 2, style = Stroke(wide))
+                drawCircle(p.go, size.minDimension / 4)
+            }
             Standing.FUTURE -> drawCircle(p.dim, size.minDimension / 2 - wide / 2, style = Stroke(wide))
         }
     }

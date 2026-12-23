@@ -31,9 +31,9 @@ class TripNow(val trip: Trip) {
     /** Where a stop stands beside the truck. */
     fun placeOf(stop: TripStop): Standing = when {
         stop.actualDeparture != null -> Standing.PAST
-        stop.id != current?.id -> Standing.FUTURE
-        arrived -> Standing.CURRENT
-        else -> Standing.NEXT
+        stop.id == ahead?.id -> Standing.NEXT
+        stop.id == current?.id -> Standing.CURRENT
+        else -> Standing.FUTURE
     }
 
     companion object {

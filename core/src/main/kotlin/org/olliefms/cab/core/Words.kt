@@ -55,7 +55,7 @@ fun TripStop.leftAt(): Instant? = actualDeparture?.instant()
 
 /** What to say with no stop ahead. A trip that ends on a waypoint stays open: the office has still to say where next. */
 fun CabState.idle(): String =
-    trips.map(::TripNow).filter { it.trip.status == "in_transit" && it.stops.isNotEmpty() && it.current == null }
+    trips.map(::TripNow).filter { it.stops.isNotEmpty() && it.current == null }
         .maxByOrNull { it.stops.last().leftAt() ?: Instant.MIN }
         ?.let { "Trip ${it.trip.tripNumber} ${if (it.stops.last().type == "waypoint") "is waiting for its next stop" else "done"}" } ?: "No trip"
 
