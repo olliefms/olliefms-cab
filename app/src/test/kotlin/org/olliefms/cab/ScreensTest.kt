@@ -1,5 +1,6 @@
 package org.olliefms.cab
 
+import org.olliefms.cab.core.aboard
 import org.olliefms.cab.core.summary
 import org.olliefms.cab.core.idle
 import android.os.SystemClock
@@ -281,7 +282,12 @@ class ScreensTest {
     @Test
     @Config(qualifiers = SPLIT)
     fun `the trip beside a GPS app`() {
-        show { StoppedScreen(state(), now, doing) { Notice("Departed 2:41 PM", "Undo", {}) } }
+        show {
+            Column {
+                Bar(crew("Dale Harris", "Ana Ruiz", trailers = listOf("59101")), Truck(located = true, on = true), now)
+                StoppedScreen(state(), now, doing) { Notice("Departed 2:41 PM", "Undo", {}) }
+            }
+        }
         picture("trip-split")
     }
 
@@ -327,6 +333,36 @@ class ScreensTest {
         compose.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.CREATED }
         compose.waitForIdle()
         compose.onNodeWithText("Arrive").assertExists()
+    }
+
+    private fun crew(vararg names: String, trailers: List<String> = emptyList(), choices: TabletChoices = TabletChoices()) = state(choices = choices).let { s ->
+        s.copy(self = s.self.copy(roster = names.map { TabletSelf.Seated(it, it) }), trailers = trailers.map(Trailer::numbered))
+    }
+
+    private fun bars(name: String) {
+        val long = arrayOf("Christopher Vandenberg", "Maria-Fernanda Castellanos")
+        val all = listOf(
+            crew(), crew("Dale Harris", trailers = listOf("5312")), crew("Dale Harris", "Ana Ruiz", trailers = listOf("59101")),
+            crew(*long, trailers = listOf("5312", "5298")), crew(*long, trailers = listOf("5312", "5298")).copy(online = false, waiting = 12),
+        )
+        show { Column { all.forEach { Bar(it, Truck(located = true, on = true), now) } } }
+        picture(name)
+    }
+
+    @Test
+    fun `the line at the top`() = bars("bar")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `the line at the top beside a GPS app`() = bars("bar-split")
+
+    @Test
+    fun `the line at the top names what is there`() {
+        assertEquals("Truck 1208", crew().aboard())
+        assertEquals("", crew().let { it.copy(self = it.self.copy(truck = null)) }.aboard())
+        assertEquals("Truck 1208 / Trailer 59101 / Dale Harris / Ana Ruiz", crew("Dale Harris", "Ana Ruiz", trailers = listOf("59101")).aboard())
+        assertEquals("Truck 1208 / Trailers 1 + 2 / D. de la Cruz / Ana", crew("Dale de la Cruz", "Ana", trailers = listOf("1", "2")).aboard(short = true))
+        assertEquals("Truck 1208 / Dale Harris", crew("Dale Harris", trailers = listOf("1"), choices = TabletChoices(trailers = false)).aboard())
     }
 
     private fun done(name: String) {
@@ -594,7 +630,7 @@ class ScreensTest {
     private fun tall(label: String) = assertTrue(compose.onNodeWithText(label).fetchSemanticsNode().size.height.toString(), compose.onNodeWithText(label).fetchSemanticsNode().size.height >= 50)
 
     private fun crowded(name: String, call: String) {
-        show { StoppedScreen(full(true), now, doing) { Notice("Arrival at West Memphis, AR not taken: stops must be done in order", "OK", {}) } }
+        show { Column { Bar(crew("Dale Harris", "Ana Ruiz", trailers = listOf("59101")).copy(online = false, waiting = 3), Truck(located = true, on = true), now); StoppedScreen(full(true), now, doing) { Notice("Arrival at West Memphis, AR not taken: stops must be done in order", "OK", {}) } } }
         tall("Depart")
         picture("$name-crowded")
         repeat(6) { compose.onAllNodesWithText("More").fetchSemanticsNodes().firstOrNull()?.let { press("More") } }

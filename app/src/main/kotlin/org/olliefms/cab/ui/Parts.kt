@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -53,6 +54,11 @@ fun Words(
     maxLines = lines, overflow = TextOverflow.Ellipsis, style = LocalTextStyle.current,
 )
 
+/** One line in the middle of a button or a pill. Overpass sits a tenth of its size high in its line, which shows there. */
+@Composable
+fun Label(text: String, size: Int, color: Color, weight: FontWeight = FontWeight.ExtraBold) =
+    Words(text, size, Modifier.offset(y = (size * 0.1f).dp), color, weight)
+
 /** A label over what it names. */
 @Composable
 fun Fact(label: String, value: String, size: Int, modifier: Modifier = Modifier, color: Color = LocalPalette.current.ink, lines: Int = 1) =
@@ -90,7 +96,7 @@ fun Press(
             )
             .padding(horizontal = 4.dp),
         Alignment.Center,
-    ) { Words(label, size, color = ink) }
+    ) { Label(label, size, ink) }
 }
 
 /**
@@ -125,7 +131,7 @@ fun Notice(text: String, button: String, onClick: () -> Unit, modifier: Modifier
             Modifier.height(72.dp).clip(RoundedCornerShape(10.dp)).border(2.dp, p.back, RoundedCornerShape(10.dp))
                 .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 28.dp),
             Alignment.Center,
-        ) { Words(button, 26, color = p.back) }
+        ) { Label(button, 26, p.back) }
     }
 }
 

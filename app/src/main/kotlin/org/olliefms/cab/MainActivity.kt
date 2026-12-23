@@ -63,7 +63,6 @@ import org.olliefms.cab.ui.Bar
 import org.olliefms.cab.ui.CabTheme
 import org.olliefms.cab.ui.Doing
 import org.olliefms.cab.ui.DrivingScreen
-import org.olliefms.cab.ui.LocalNarrow
 import org.olliefms.cab.ui.Need
 import org.olliefms.cab.ui.Notice
 import org.olliefms.cab.ui.PairScreen
@@ -72,7 +71,6 @@ import org.olliefms.cab.ui.Scanner
 import org.olliefms.cab.ui.SetupScreen
 import org.olliefms.cab.ui.StoppedScreen
 import org.olliefms.cab.ui.Words
-import org.olliefms.cab.ui.standing
 import org.olliefms.sdk.OllieApiException
 import org.olliefms.sdk.OllieException
 import org.olliefms.sdk.models.TripStop
@@ -319,8 +317,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         Column(Modifier.fillMaxSize()) {
-            if (!LocalNarrow.current) Bar(state, truck, now)
-            else if (!truck.located || truck.paused || !state.online) Words(standing(state, truck).first, 22, Modifier.padding(26.dp, 12.dp, 26.dp, 0.dp), standing(state, truck).second, FontWeight.Bold)
+            Bar(state, truck, now)
             if (truck.driving) {
                 DrivingScreen(state, now, if (truck.lost) app::parked else null)
             }

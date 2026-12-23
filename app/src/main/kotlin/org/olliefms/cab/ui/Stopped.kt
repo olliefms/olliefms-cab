@@ -138,7 +138,7 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
                         Modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(12.dp)).background(if (on) p.ink else p.back)
                             .selectable(on, role = Role.Tab) { picked = it }.padding(horizontal = 18.dp),
                         Alignment.CenterStart,
-                    ) { Words(it.label, 26, color = if (on) p.back else p.ink, weight = FontWeight.Bold) }
+                    ) { Label(it.label, 26, if (on) p.back else p.ink, FontWeight.Bold) }
                 }
             }
             Box(Modifier.width(2.dp).fillMaxHeight().background(p.line))
@@ -264,7 +264,7 @@ private fun StopPage(state: CabState, trip: TripNow, stop: TripStop, now: Instan
     }
 }
 
-/** A tick for a stop left, a full dot for the one the truck is at, a target for the next, a ring for one further on. */
+/** A tick for a stop left, a full dot for the one the truck is at, an arrow for the next, a ring for one further on. */
 @Composable
 private fun Mark(standing: Standing, modifier: Modifier) {
     val p = LocalPalette.current
@@ -278,8 +278,10 @@ private fun Mark(standing: Standing, modifier: Modifier) {
             }
             Standing.CURRENT -> drawCircle(p.go)
             Standing.NEXT -> {
-                drawCircle(p.go, size.minDimension / 2 - wide / 2, style = Stroke(wide))
-                drawCircle(p.go, size.minDimension / 4)
+                val tip = Offset(size.width * 0.94f, size.height / 2)
+                drawLine(p.go, Offset(size.width * 0.08f, size.height / 2), tip, wide, StrokeCap.Round)
+                drawLine(p.go, Offset(size.width * 0.58f, size.height * 0.16f), tip, wide, StrokeCap.Round)
+                drawLine(p.go, Offset(size.width * 0.58f, size.height * 0.84f), tip, wide, StrokeCap.Round)
             }
             Standing.FUTURE -> drawCircle(p.dim, size.minDimension / 2 - wide / 2, style = Stroke(wide))
         }
@@ -294,7 +296,7 @@ private fun Badge(standing: Standing) {
     val shape = RoundedCornerShape(10.dp)
     Box(
         Modifier.clip(shape).then(if (here) Modifier.background(p.go) else Modifier.border(2.dp, p.dim, shape)).padding(horizontal = 12.dp, vertical = 5.dp),
-    ) { Words(standing.label, 22, color = if (here) p.onGo else p.ink, weight = FontWeight.Bold) }
+    ) { Label(standing.label, 22, if (here) p.onGo else p.ink, FontWeight.Bold) }
 }
 
 /** The way to the other stops where there is no room for their list. */
