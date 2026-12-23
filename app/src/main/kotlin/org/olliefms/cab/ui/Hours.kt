@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,10 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.io.Serializable
+import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
-import kotlinx.coroutines.delay
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.HoursLeft
 import org.olliefms.cab.core.clock
@@ -32,6 +32,16 @@ import org.olliefms.cab.core.moveMinutes
 
 private val STATUSES = listOf("off_duty" to "Off duty", "sleeper" to "Sleeper", "driving" to "Driving", "on_duty" to "On duty")
 private val MOVES = listOf("−1 h" to -60L, "−5 min" to -5L, "+5 min" to 5L, "+1 h" to 60L)
+
+/** What the driver set and has not saved, and when. */
+private data class Edit(
+    val driverId: String,
+    val at: Long = 0,
+    val status: String? = null,
+    val drive: Long? = null,
+    val shift: Long? = null,
+    val cycle: Long? = null,
+) : Serializable
 
 /** The hours each seated driver has left, read off their ELD. */
 @Composable
@@ -43,21 +53,14 @@ internal fun HoursPage(state: CabState, now: Instant, doing: Doing) {
     if (who == null) return Words("No driver in this truck", if (narrow) 42 else 56, lines = 3)
     val live = who.fresh(now)
     // Only what the driver set: the rest stays as the server counts it down.
-    var status by rememberSaveable(who.driverId) { mutableStateOf<String?>(null) }
-    var drive by rememberSaveable(who.driverId) { mutableStateOf<Long?>(null) }
-    var shift by rememberSaveable(who.driverId) { mutableStateOf<Long?>(null) }
-    var cycle by rememberSaveable(who.driverId) { mutableStateOf<Long?>(null) }
-    val clear = {
-        status = null
-        drive = null
-        shift = null
-        cycle = null
-    }
-    // Set and left there, they are no longer the hours of the moment.
-    LaunchedEffect(who.driverId, status, drive, shift, cycle) {
-        delay(HoursLeft.LASTS.toMillis())
-        clear()
-    }
+    var saved by rememberSaveable { mutableStateOf<Edit?>(null) }
+    // Set and left there, or for another driver, they are not this driver's hours of the moment.
+    val edit = saved?.takeIf { it.driverId == who.driverId && Duration.between(Instant.ofEpochMilli(it.at), now).abs() < HoursLeft.LASTS } ?: Edit(who.driverId)
+    val set: (Edit) -> Unit = { saved = it.copy(at = doing.now().toEpochMilli()) }
+    val status = edit.status ?: who.status.takeIf { live }
+    val drive = edit.drive ?: who.drive.takeIf { live }
+    val shift = edit.shift ?: who.shift.takeIf { live }
+    val cycle = edit.cycle ?: who.cycle.takeIf { live }
     val once = rememberOnce()
     Column(Modifier.fillMaxSize(), Arrangement.spacedBy(14.dp)) {
         Rest(14.dp) {
@@ -70,30 +73,24 @@ internal fun HoursPage(state: CabState, now: Instant, doing: Doing) {
                 else -> who.readAt?.let(at)?.let { "last known $it" }
             }
             Words(listOfNotNull("Planning only", since).joinToString(", "), 24, color = if (live) p.dim else p.warn, weight = FontWeight.Bold)
-            Choices(STATUSES, status ?: who.status, if (narrow) 2 else 4, if (narrow) 60.dp else 72.dp) { status = it }
-            Left("Drive left", drive, who.drive, live, HoursLeft.DRIVE) { drive = it }
-            Left("Shift left", shift, who.shift, live, HoursLeft.SHIFT) { shift = it }
-            Left("Cycle left", cycle, who.cycle, live, HoursLeft.CYCLE) { cycle = it }
+            Choices(STATUSES, status, if (narrow) 2 else 4, if (narrow) 60.dp else 72.dp) { set(edit.copy(status = it)) }
+            Left("Drive left", edit.drive, who.drive, live, HoursLeft.DRIVE) { set(edit.copy(drive = it)) }
+            Left("Shift left", edit.shift, who.shift, live, HoursLeft.SHIFT) { set(edit.copy(shift = it)) }
+            Left("Cycle left", edit.cycle, who.cycle, live, HoursLeft.CYCLE) { set(edit.copy(cycle = it)) }
         }
-        val enter = {
-            val s = status ?: who.status
-            val d = drive ?: who.drive.takeIf { live }
-            val w = shift ?: who.shift.takeIf { live }
-            val c = cycle ?: who.cycle.takeIf { live }
-            if (s == null || d == null || w == null || c == null) null else who.enter(s, d, w, c, doing.now())
-        }
-        val changed = listOf(status, drive, shift, cycle).any { it != null }
+        val hours = if (edit.at == 0L || status == null || drive == null || shift == null || cycle == null) null
+        else ({ who.enter(status, drive, shift, cycle, doing.now()) })
         Press(
             "Save",
             {
                 once {
-                    enter()?.let {
-                        doing.act(it, "Hours saved")
-                        clear()
+                    hours?.let {
+                        doing.act(it(), "Hours saved")
+                        saved = null
                     }
                 }
             },
-            Modifier.fillMaxWidth(), if (narrow) 84.dp else 96.dp, 36, main = true, enabled = changed && enter() != null,
+            Modifier.fillMaxWidth(), if (narrow) 84.dp else 96.dp, 36, main = true, enabled = hours != null,
         )
     }
 }

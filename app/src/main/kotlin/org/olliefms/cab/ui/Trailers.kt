@@ -86,11 +86,12 @@ private fun Find(state: CabState, doing: Doing) {
     }
     if (asked != number) return
     if (found == null) Words(if (state.online) "Can't search now" else "No signal", 24, color = p.warn, weight = FontWeight.Bold)
-    if (number.isEmpty() || (free.map { it.unitNumber } + state.trailers.map { it.unit }).any { it.equals(number, ignoreCase = true) }) return
+    if (number.isEmpty()) return
+    val shown = (free.map { it.unitNumber } + state.trailers.map { it.unit }).any { it.equals(number, ignoreCase = true) }
     // Not standing free, it may still be recorded: on another truck, or out of service. Its number alone finds
-    // it, and the server says so when nobody has recorded it. Adding it first would make a second one.
+    // it, and the server says so when nobody has recorded it. Two owners may each have one of the same number.
     if (new) New(number, hook) else {
-        Press("Hook $number", { hook(Trailer.numbered(number)) }, Modifier.fillMaxWidth())
+        if (!shown) Press("Hook $number", { hook(Trailer.numbered(number)) }, Modifier.fillMaxWidth())
         Press("Add as a new trailer", { new = true }, Modifier.fillMaxWidth(), 72.dp, 24)
     }
 }

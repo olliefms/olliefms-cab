@@ -9,6 +9,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -41,15 +45,23 @@ class CabTest {
                         if (retired) MockResponse().setResponseCode(401)
                         else json("""{"token":"olldv_x","expiresAt":"2099-01-01T00:00:00Z"}""")
                     path == "/v1/me" -> json(self)
-                    path == "/v1/me/equipment" -> json("""{"truck":null,"trailers":[${office.joinToString { """{"id":"id$it","unitNumber":"$it","plate":null,"plateState":null,
-                        "vin":null,"inspectionDueOn":null,"registrationExpiresOn":null,"outOfService":false,"outOfServiceReason":null,"type":"dry_van"}""" }}]}""")
+                    path == "/v1/me/equipment" -> json(equipment())
                     path == "/v1/me/equipment/trailers" -> {
                         val body = request.body.readUtf8()
                         hooks += body
                         if ("nobody" in body) MockResponse().setResponseCode(400).setHeader("Content-Type", "application/problem+json")
                             .setBody("""{"type":"https://olliefms.org/problems/validation","title":"No","status":400}""")
-                        else MockResponse().setResponseCode(503)
+                        else if (!taking) MockResponse().setResponseCode(503)
+                        else {
+                            office = Regex(""""(?:trailerId":"id|unitNumber":")([^"]+)""").findAll(body).map { it.groupValues[1] }.toList()
+                            if (answerLost) MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) else json("""{"truckId":"tr","trailerIds":[],"added":[]}""")
+                        }
                     }
+                    path == "/v1/trips/t/tips" -> {
+                        tipReads++
+                        if (tipsDown) MockResponse().setResponseCode(500) else json("""{"tripId":"t","items":[]}""")
+                    }
+                    path == "/v1/hos/available" && hoursSlow -> json("{}").setHeadersDelay(3, java.util.concurrent.TimeUnit.SECONDS)
                     path == "/v1/hos/available" && hoursLost -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
                     path == "/v1/hos/available" -> json("""{"items":[{"driver":{"id":"d","name":"Dale Harris"},"now":{"driveMinutes":247,"windowMinutes":390,
                         "cycleMinutes":2130,"breakMinutes":200,"drivableMinutes":200},"unusable":null,"entered":{"id":"h","driverId":"d","asOf":"2026-12-23T17:00:00Z",
@@ -71,6 +83,13 @@ class CabTest {
     private val dir: File = Files.createTempDirectory("cab").toFile()
     private var time = Instant.parse("2026-12-23T18:00:00Z")
     private var office = listOf("5312")
+    private var taking = false
+    private var answerLost = false
+    private var tipsDown = false
+    private var tipReads = 0
+    private var hoursSlow = false
+    private fun equipment() = """{"truck":null,"trailers":[${office.joinToString { """{"id":"id$it","unitNumber":"$it","plate":null,"plateState":null,
+        "vin":null,"inspectionDueOn":null,"registrationExpiresOn":null,"outOfService":false,"outOfServiceReason":null,"type":"dry_van"}""" }}]}"""
     private val hooks = java.util.concurrent.CopyOnWriteArrayList<String>()
     private var hoursLost = false
 
@@ -206,13 +225,81 @@ class CabTest {
     }
 
     @Test
-    fun `a rest under way keeps its beginning until the driver has worked`() {
-        val rest = HoursLeft("d", "Dale", 600, 700, 3_000, "off_duty", "2026-12-23T01:00:00Z", null, time.stamp())
-        fun since(h: HoursLeft, status: String, drive: Long) = h.enter(status, drive, 840, 3_000, time).hours.restingSince
-        assertEquals("2026-12-23T01:00:00Z", since(rest, "off_duty", 660))
-        assertEquals("2026-12-22T23:00:00Z", since(rest.copy(restingSince = "2026-12-22T23:00:00Z"), "off_duty", 660))
-        assertEquals(listOf(null, null, null), listOf(since(rest, "off_duty", 300), since(rest, "driving", 660), since(rest, "sleeper", 660)))
-        assertEquals(null, since(rest.copy(drive = null, shift = null, cycle = null), "off_duty", 660))
+    fun `a hook the server took is not made twice when its answer is lost`() = runBlocking {
+        taking = true
+        answerLost = true
+        val cab = cab()
+        cab.sync()
+        cab.act(Action.Hook(Trailer.numbered("88")))
+        time = time.plusSeconds(8)
+        cab.sync()
+        assertEquals(1, cab.state.value.waiting)
+        answerLost = false
+        // The HTTP client itself may have asked again, under the same key.
+        val asked = hooks.size
+        cab.act(drop(cab.state.value.trailers.last(), null))
+        time = time.plusSeconds(8)
+        cab.sync()
+        // The hook is seen to be done, so only the drop is asked for.
+        assertEquals(listOf("""{"trailers":[{"trailerId":"id5312"}]}"""), hooks.drop(asked))
+        assertEquals(listOf("5312"), cab.state.value.trailers.map { it.unit })
+        assertEquals(0, cab.state.value.waiting)
+    }
+
+    @Test
+    fun `two owners' trailers of one number can be on together, and the later one is dropped`() {
+        val fleet = Trailer.numbered("1234").copy(ref = OllieJson.parseToJsonElement("""{"trailerId":"a"}""") as kotlinx.serialization.json.JsonObject)
+        val new = Trailer.new("1234", "Landstar", "carrier", "reefer")
+        assertEquals(listOf(fleet, new), listOf(fleet).with(Action.Hook(new)))
+        assertEquals(listOf(fleet), listOf(fleet).with(Action.Hook(Trailer.numbered("1234"))))
+        val theirs = fleet.copy(ref = OllieJson.parseToJsonElement("""{"trailerId":"b"}""") as kotlinx.serialization.json.JsonObject)
+        assertEquals(listOf(fleet), listOf(fleet, theirs).with(Action.Drop(new, null)))
+        assertEquals(listOf(theirs), listOf(fleet, theirs).with(Action.Drop(fleet, null)))
+    }
+
+    @Test
+    fun `a trip shows while the hours are still being read`() = runBlocking {
+        self = """{"id":"p","kind":"device","tablet":{"hours":true}}"""
+        hoursSlow = true
+        val cab = cab()
+        val syncing = launch(Dispatchers.IO) { cab.sync() }
+        withTimeout(2_000) { cab.state.first { it.now != null } }
+        syncing.cancel()
+    }
+
+    @Test
+    fun `tips are read again soon after a failure, and seldom otherwise`() = runBlocking {
+        tipsDown = true
+        val cab = cab()
+        repeat(2) { cab.sync() }
+        assertEquals(2, tipReads)
+        tipsDown = false
+        repeat(3) { cab.sync() }
+        assertEquals(3, tipReads)
+        time = time.plusSeconds(300)
+        cab.sync()
+        assertEquals(4, tipReads)
+    }
+
+    @Test
+    fun `a rest under way keeps its beginning, and one in doubt starts anew`() {
+        val began = "2026-12-23T13:00:00Z"
+        val rest = HoursLeft("d", "Dale", 180, 240, 1_800, "off_duty", began, null, time.stamp())
+        fun HoursLeft.since(status: String, drive: Long, shift: Long, cycle: Long) = enter(status, drive, shift, cycle, time).hours.restingSince
+        assertEquals(began, rest.since("off_duty", 660, 840, 1_800))
+        assertEquals("2026-12-23T12:00:00Z", rest.copy(restingSince = "2026-12-23T12:00:00Z").since("off_duty", 660, 840, 1_800))
+        // Rounded to five minutes.
+        assertEquals(began, rest.copy(drive = 182, shift = 243).since("off_duty", 180, 240, 1_800))
+        assertEquals(listOf(null, null, null), listOf(rest.since("off_duty", 60, 240, 1_800), rest.since("driving", 180, 240, 1_800), rest.since("sleeper", 180, 240, 1_800)))
+        assertNull(rest.copy(drive = null, shift = null, cycle = null).since("off_duty", 660, 840, 1_800))
+
+        // Read four hours ago: the shift ran down through the rest.
+        val old = rest.copy(readAt = "2026-12-23T14:00:00Z")
+        assertEquals(began, old.since("off_duty", 180, 0, 1_800))
+        // More than there was: another rest came between, and maybe work.
+        assertNull(old.since("off_duty", 240, 300, 1_860))
+        // The office's clock is ahead.
+        assertEquals(time.stamp(), rest.copy(asOf = time.plusSeconds(25).stamp()).since("off_duty", 180, 240, 1_800))
     }
 
     @Test

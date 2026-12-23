@@ -40,18 +40,31 @@ internal fun HosAvailable.left(at: Instant) = HoursLeft(
 )
 
 /** The driver's hours as they are [at] this moment. */
-fun HoursLeft.enter(status: String, drive: Long, shift: Long, cycle: Long, at: Instant): Action.Hours = Action.Hours(
-    HosHoursCreate(
-        driverId = driverId, asOf = at.stamp(), status = status, driveMinutes = drive, windowMinutes = shift, cycleMinutes = cycle,
-        restingSince = (restingSince ?: asOf)?.takeIf { stillResting(status, drive, shift, cycle) },
-    ),
-)
+fun HoursLeft.enter(status: String, drive: Long, shift: Long, cycle: Long, at: Instant): Action.Hours {
+    val since = (restingSince ?: asOf)?.takeIf { stillResting(status, drive, shift, cycle, at) }?.instant()
+    return Action.Hours(
+        HosHoursCreate(
+            driverId = driverId, asOf = at.stamp(), status = status, driveMinutes = drive, windowMinutes = shift, cycleMinutes = cycle,
+            // The office's clock may be ahead of this one.
+            restingSince = since?.let { minOf(it, at).stamp() },
+        ),
+    )
+}
 
-// A rest only gives time back: with less left than before, the driver has worked since. From off duty to the
-// sleeper is a new one, since the server takes all of a sleeper rest to be in the berth.
-private fun HoursLeft.stillResting(status: String, drive: Long, shift: Long, cycle: Long): Boolean =
-    (this.status == "off_duty" && status == "off_duty" || this.status == "sleeper" && status in setOf("off_duty", "sleeper")) &&
-        this.drive != null && drive >= this.drive && this.shift != null && shift >= this.shift && this.cycle != null && cycle >= this.cycle
+// Whether the rest the server knows of goes on. Too short a rest makes a plan late; one that hides work makes it
+// unlawful, so any doubt starts a new one. At rest the shift still runs down, but driving time and the cycle don't.
+// From off duty to the sleeper is a new one, since the server takes all of a sleeper rest to be in the berth.
+private fun HoursLeft.stillResting(status: String, drive: Long, shift: Long, cycle: Long, at: Instant): Boolean {
+    if (!(this.status == "off_duty" && status == "off_duty" || this.status == "sleeper" && status in setOf("off_duty", "sleeper"))) return false
+    val read = readAt?.instant() ?: return false
+    if (this.drive == null || this.shift == null || this.cycle == null) return false
+    if (shift < this.shift - Duration.between(read, at).toMinutes() - ROUNDING) return false
+    // Not read lately, time given back may come from another rest, with work before it.
+    return if (fresh(at)) drive >= this.drive - ROUNDING && cycle >= this.cycle - ROUNDING
+    else drive == this.drive && cycle == this.cycle && shift <= this.shift
+}
+
+private const val ROUNDING = 5L
 
 /** Minutes left moved by a button, to a multiple of five, within what the rule allows. */
 fun moveMinutes(from: Long, by: Long, most: Long): Long = ((from + by) / 5 * 5).coerceIn(0, most)

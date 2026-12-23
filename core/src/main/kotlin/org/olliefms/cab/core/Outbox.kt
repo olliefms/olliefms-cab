@@ -226,7 +226,7 @@ class Outbox(
             is Action.CheckCall -> api.checkCalls.create(a.tripId, a.call, options)
             is Action.Hook, is Action.Drop -> {
                 // The server takes the whole set. Starting from the one it has now keeps what the office changed meanwhile.
-                val on = api.me.equipment().trailers.map(Trailer::of)
+                val on = api.me.equipment(RequestOptions(retry = RetryPolicy.NONE)).trailers.map(Trailer::of)
                 val after = on.with(a)
                 if (after != on) api.me.hookTrailers(HookTrailers(after.map { it.ref }, (a as? Action.Drop)?.facilityId), options)
             }

@@ -3,6 +3,7 @@ package org.olliefms.cab
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -238,6 +239,15 @@ class ScreensTest {
     fun `dropping and hooking beside a GPS app`() = trailers("trailer-split")
 
     @Test
+    fun `another owner's trailer of the same number can be added`() {
+        show { StoppedScreen(state(), now, doing) }
+        press("Trailer")
+        compose.onNodeWithContentDescription("Trailer number").performTextInput("5340")
+        compose.waitUntil { compose.onAllNodesWithText("Add as a new trailer").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Hook 5340").assertDoesNotExist()
+    }
+
+    @Test
     fun `a trailer can be hooked by number without signal`() {
         offline = true
         show { StoppedScreen(state(), now, doing) }
@@ -284,6 +294,20 @@ class ScreensTest {
         compose.onAllNodesWithText("Set").fetchSemanticsNodes().size.let { assertEquals(3, it) }
         compose.onNodeWithText("Save").assertIsNotEnabled()
         picture("hours-old")
+    }
+
+    @Test
+    fun `hours out of date need a duty status, and what was set an hour ago is not kept`() {
+        val at = mutableStateOf(now)
+        show { StoppedScreen(state().copy(hours = listOf(crew[0].copy(drive = null, shift = null, cycle = null))), at.value, doing) }
+        press("Hours")
+        compose.onNodeWithText("Planning only, out of date").assertExists()
+        repeat(3) { compose.onAllNodesWithText("Set")[0].performClick() }
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        press("Off duty")
+        compose.onNodeWithText("Save").assertIsEnabled()
+        at.value = now.plusSeconds(3_600)
+        compose.onNodeWithText("Save").assertIsNotEnabled()
     }
 
     @Test

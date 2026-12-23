@@ -210,10 +210,11 @@ class Cab(
             )
             // Refused because the server's own geofence had it already: nothing for the driver to do.
             outbox.refused().filter { trips.have(it.queued.action) || it.code == "trip-state" && trips.over(it.queued.action) }.forEach { outbox.dismiss(it.queued.key) }
-            // Each saved as it comes: one that is slow or lost costs nothing already read.
-            if (choices.trailers) save(known.copy(trailers = part(known.trailers) { client.me.equipment().trailers.map(Trailer::of) }))
-            if (choices.hours) save(known.copy(hours = part(known.hours) { client.hos.available().items.map { it.left(now()) } }))
-            if (choices.trip) readTips(TripNow.of(trips))
+            show()
+            // Each shown as it comes, and asked once: one that is slow or lost holds up nothing already read.
+            if (choices.trailers) save(known.copy(trailers = part(known.trailers) { client.me.equipment(ONCE).trailers.map(Trailer::of) }))
+            if (choices.hours) save(known.copy(hours = part(known.hours) { client.hos.available(options = ONCE).items.map { it.left(now()) } }))
+            if (choices.trip) readTips(TripNow.of(trips)) else tipsOf = null
             failures = if (stopped == null) 0 else failures + 1
             mutable.update { it.copy(online = stopped == null || stopped is OllieApiException, removed = false) }
         } catch (e: OllieAuthException) {
@@ -234,13 +235,14 @@ class Cab(
     private suspend fun readTips(trip: TripNow?) {
         val asked = trip?.trip?.let { t -> t.id to t.stops.orEmpty().map { it.facility.id } }
         if (asked == tipsOf && Duration.between(tipsAt, now()).abs() < TIPS_LAST) return
-        save(known.copy(tips = if (trip == null) emptyList() else part(known.tips.filter { asked == tipsOf || tipsOf == null }) { client.trips.tips(trip.trip.id).items }))
+        val read = if (trip == null) emptyList() else part(null) { client.trips.tips(trip.trip.id, ONCE).items } ?: return
+        save(known.copy(tips = read))
         tipsOf = asked
         tipsAt = now()
     }
 
     // One the server cannot give leaves the rest as good as they are.
-    private suspend fun <T> part(old: List<T>, read: suspend () -> List<T>): List<T> = try {
+    private suspend fun <T> part(old: T, read: suspend () -> T): T = try {
         read()
     } catch (_: OllieApiException) {
         old
@@ -305,6 +307,8 @@ class Cab(
 }
 
 private val TIPS_LAST: Duration = Duration.ofMinutes(5)
+
+private val ONCE = RequestOptions(retry = RetryPolicy.NONE, timeoutMillis = 10_000)
 
 // The trips as they will be once the server has the action.
 private fun List<Trip>.with(action: Action): List<Trip> = when (action) {
