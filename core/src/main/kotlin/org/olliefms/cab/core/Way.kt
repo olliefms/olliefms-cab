@@ -16,11 +16,11 @@ data class Estimate(val stopId: String, val arrives: Instant)
 
 /**
  * When a truck so many miles away at [at] reaches the stop. It counts from there and then, not from now: a truck
- * nobody has heard from since is taken to have driven on. The miles take what they take a truck, and [plan], the
- * server's, says what breaks and rests come on the way.
+ * nobody has heard from since is taken to have driven on. [minutes] is the driving the router counts; without it the
+ * miles take what they take a truck. [plan], the server's, says what breaks and rests come on the way.
  */
-internal fun estimate(stopId: String, miles: Double, at: Instant, plan: HosPlan?): Estimate {
-    val driving = drive(miles)
+internal fun estimate(stopId: String, miles: Double, minutes: Long?, at: Instant, plan: HosPlan?): Estimate {
+    val driving = minutes?.let(Duration::ofMinutes) ?: drive(miles)
     return Estimate(stopId, at + driving + (plan?.pauses(stopId) ?: pauses(driving)))
 }
 

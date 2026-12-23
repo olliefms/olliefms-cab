@@ -31,6 +31,7 @@ private fun standing(state: CabState, truck: Truck) = LocalPalette.current.let {
         !truck.on -> "Location off" to p.warn
         !truck.located -> "No GPS" to p.warn
         truck.paused -> "Location paused" to p.warn
+        state.shut != null -> (if (state.waiting > 0) "${state.shut}, ${state.waiting} to send" else state.shut.orEmpty()) to p.warn
         !state.online -> (if (state.waiting > 0) "No signal, ${state.waiting} to send" else "No signal") to p.warn
         else -> "Location on" to p.good
     }
@@ -48,7 +49,7 @@ fun Bar(state: CabState, truck: Truck, now: Instant) {
     if (LocalNarrow.current) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp)) {
             if (!truck.driving && aboard.first().isNotEmpty()) Fit(aboard, 18, Modifier.fillMaxWidth().padding(top = 10.dp), lines = 2)
-            if (!truck.located || truck.paused || !state.online) Words(text, 22, Modifier.padding(top = 8.dp), color, FontWeight.Bold)
+            if (!truck.on || !truck.located || truck.paused || !state.online || state.shut != null) Words(text, 22, Modifier.padding(top = 8.dp), color, FontWeight.Bold)
         }
         return
     }

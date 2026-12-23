@@ -2,6 +2,7 @@ package org.olliefms.cab.core
 
 import java.io.File
 import java.nio.file.Files
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -32,6 +33,9 @@ class CabTest {
     private var trips = listOf(trip("t", "in_transit", stop("a", 1), stop("b", 2)))
     private var down = false
     private var retired = false
+    private var shut: String? = null
+    private var unlocked = true
+    private var asked = 0
     private var tripsDown = false
     private var refusing = false
     private var refusal = "stop-order"
@@ -45,6 +49,8 @@ class CabTest {
                 val path = request.path!!.substringBefore('?')
                 return when {
                     down -> MockResponse().setResponseCode(502)
+                    shut != null && path != "/v1/me" && (path != "/v1/devices/dev/unlock" || !unlocked) -> MockResponse().setResponseCode(403)
+                        .setHeader("Content-Type", "application/problem+json").setBody("""{"type":"https://olliefms.org/problems/$shut","title":"Closed","status":403}""").also { asked++ }
                     path == "/v1/devices/dev/unlock" ->
                         if (retired) MockResponse().setResponseCode(401)
                         else json("""{"token":"olldv_x","expiresAt":"2099-01-01T00:00:00Z"}""")
@@ -511,6 +517,24 @@ class CabTest {
     }
 
     @Test
+    fun `a fix brings on the turn the tablet slept through, with its health`() = runBlocking {
+        val cab = cab()
+        cab.report(org.olliefms.sdk.models.TabletHealth(appVersion = "0.1.8"))
+        val running = launch(Dispatchers.Default) { cab.run { false } }
+        withTimeout(10_000) { while (health.size < 1) kotlinx.coroutines.delay(20) }
+        // The report itself asked for a turn, which may still be on its way.
+        kotlinx.coroutines.delay(500)
+        time = time.plusSeconds(299)
+        cab.catchUp(Duration.ofMinutes(5))
+        kotlinx.coroutines.delay(500)
+        assertEquals(1, health.size)
+        time = time.plusSeconds(1)
+        cab.catchUp(Duration.ofMinutes(5))
+        withTimeout(10_000) { while (health.size < 2) kotlinx.coroutines.delay(20) }
+        running.cancel()
+    }
+
+    @Test
     fun `what failed to be read is asked for again, and so is what the driver changed`() = runBlocking {
         versions = versions()
         tripsDown = true
@@ -614,8 +638,8 @@ class CabTest {
     private fun leg(stop: String, progress: String) =
         """{"fromStopId":null,"stopId":"$stop","loaded":true,"kind":"road","progress":"$progress","miles":null,"hazmat":"none","issue":null,"driven":null,"ahead":null}"""
 
-    private fun away(miles: String) = """{"provider":"valhalla","status":"ready","attribution":null,"legs":[${leg("a", "current")},${leg("b", "ahead")}],
-        "truck":{"recordedAt":"$time","onRoute":true,"milesFromRoute":0,"milesToNextStop":$miles}}"""
+    private fun away(miles: String, minutes: Int? = null) = """{"provider":"valhalla","status":"ready","attribution":null,"legs":[${leg("a", "current")},${leg("b", "ahead")}],
+        "truck":{"recordedAt":"$time","onRoute":true,"milesFromRoute":0,"milesToNextStop":$miles${minutes?.let { ""","minutesToNextStop":$it""" }.orEmpty()}}}"""
 
     @Test
     fun `when the truck should be there, from where it is`() = runBlocking {
@@ -631,6 +655,11 @@ class CabTest {
         fun there(after: Long = 0, driving: Boolean = true) = cab.state.value.run { eta(now!!.ahead!!, time.plusSeconds(after), driving) }
         cab.sync(miles = true)
         assertNull(there())
+        // The router's own time beats the rule of thumb, and breaks come on top.
+        route = away("5.0", minutes = 17)
+        plan = planned(pause = 1_800)
+        cab.sync(miles = true)
+        assertEquals(time.plusSeconds(17 * 60 + 1_800), there())
         // Counted from where and when it was seen; never in the past, and gone when long overdue.
         route = away("5.0")
         plan = planned()
@@ -691,6 +720,55 @@ class CabTest {
         retired = false
         cab.sync()
         assertFalse(cab.state.value.removed)
+    }
+
+    @Test
+    fun `a closed company is told, and loses nothing the driver did`() = runBlocking {
+        val cab = cab()
+        cab.sync()
+        shut = "company-closed"
+        cab.act(Action.Arrive("t", "a", time.toString()))
+        cab.act(Action.Depart("t", "a", time.toString()))
+        time = time.plusSeconds(10)
+        asked = 0
+        cab.sync()
+        val s = cab.state.value
+        assertEquals("Company closed", s.shut)
+        assertEquals(1, asked, "one question a turn, however much there is to send")
+        assertEquals(2, s.waiting)
+        assertEquals(null, s.refused)
+        assertEquals("Truck 1208" to "Company closed", summary(s, time))
+        assertTrue(s.online && !s.removed)
+
+        // Started again while closed, it may not even sign in, and that is no reason to ask for pairing.
+        unlocked = false
+        val again = cab()
+        again.load()
+        again.sync()
+        assertEquals("Company closed", again.state.value.shut)
+        assertEquals(2, again.state.value.waiting)
+        assertFalse(again.state.value.removed)
+
+        shut = null
+        cab.sync()
+        assertEquals(null, cab.state.value.shut)
+        assertEquals(0, cab.state.value.waiting)
+    }
+
+    @Test
+    fun `a closed company is told with nothing to send, and stays told without an answer`() = runBlocking {
+        self = """{"id":"p","kind":"device","truck":{"id":"tr","unitNumber":"1208"},"tablet":{"trip":false,"checkCalls":false,"hours":false,"trailers":false,"permitBook":true}}"""
+        val cab = cab()
+        shut = "tenant-suspended"
+        cab.sync()
+        assertEquals("Company suspended", cab.state.value.shut)
+        down = true
+        cab.sync()
+        assertEquals("Company suspended", cab.state.value.shut)
+        down = false
+        shut = null
+        cab.sync()
+        assertEquals(null, cab.state.value.shut)
     }
 
     @Test

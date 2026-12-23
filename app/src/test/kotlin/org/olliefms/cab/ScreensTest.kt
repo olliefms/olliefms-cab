@@ -357,6 +357,25 @@ class ScreensTest {
     fun `the line at the top beside a GPS app`() = bars("bar-split")
 
     @Test
+    @Config(qualifiers = SPLIT)
+    fun `location that is off is told beside a GPS app, driving or not`() {
+        val truck = mutableStateOf(Truck(on = false, located = true))
+        show { Bar(crew("Dale Harris"), truck.value, now) }
+        compose.onNodeWithText("Location off").assertExists()
+        truck.value = Truck(on = false, driving = true)
+        compose.onNodeWithText("Location off").assertExists()
+        truck.value = Truck(on = true, located = true)
+        compose.onAllNodesWithText("Location off").assertCountEquals(0)
+    }
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `a closed company is told beside a GPS app, with what waits`() {
+        show { Bar(crew("Dale Harris").copy(shut = "Company closed", waiting = 2), Truck(on = true, located = true), now) }
+        compose.onNodeWithText("Company closed, 2 to send").assertExists()
+    }
+
+    @Test
     fun `the line at the top names what is there`() {
         assertEquals("Truck 1208", crew().aboard())
         assertEquals("", crew().let { it.copy(self = it.self.copy(truck = null)) }.aboard())

@@ -80,6 +80,9 @@ class CabService : Service() {
     private var lastFix: Duration? = null
     private var begun = false
     private var awake: PowerManager.WakeLock? = null
+    private val sending by lazy {
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cab:sending").apply { setReferenceCounted(false) }
+    }
     private var shown: Pair<String, String>? = null
 
     private val listener = object : LocationListenerCompat {
@@ -222,8 +225,12 @@ class CabService : Service() {
         refresh()
 
         val cab = cab ?: return
-        if (!believed) return
-        if (!plan.keep(at, driving, offPowerFor(), cab.choices())) return
+        val keep = believed && plan.keep(at, driving, offPowerFor(), cab.choices())
+        // Without points, such as when location pauses, the office still hears of the tablet now and then.
+        val turn = cab.catchUp(if (keep) TURN else SLOW_TURN)
+        // Android lets the tablet sleep again as soon as this returns, with nothing sent yet.
+        if (keep || turn) sending.acquire(SEND_MILLIS)
+        if (!keep) return
         app.scope.launch {
             try {
                 cab.reporter.record(
@@ -317,6 +324,11 @@ class CabService : Service() {
 
     companion object {
         private const val CHANNEL = "location"
+        private val TURN = java.time.Duration.ofMinutes(5)
+        private val SLOW_TURN = java.time.Duration.ofMinutes(30)
+
+        // The reporter gathers points for 30 seconds, and then they have to go.
+        private const val SEND_MILLIS = 60_000L
         private const val NOTE = 1
         private const val MPH = 2.2369363
 

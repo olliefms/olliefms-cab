@@ -55,7 +55,7 @@ import org.olliefms.sdk.models.PermitBookItemsItem
 internal fun PapersPage(state: CabState, now: Instant, doing: Doing) {
     val p = LocalPalette.current
     var open by rememberSaveable { mutableStateOf<String?>(null) }
-    val book = state.book ?: return Words(if (state.online) "Loading" else "No signal", 42)
+    val book = state.book ?: return Words(state.shut ?: if (state.online) "Loading" else "No signal", 42)
     book.items.firstOrNull { it.id == open }?.let { return Paper(it, state, doing) { open = null } }
     Column(Modifier.fillMaxSize(), Arrangement.spacedBy(14.dp)) {
         Rest(14.dp) {
@@ -95,7 +95,7 @@ private fun Paper(item: PermitBookItemsItem, state: CabState, doing: Doing, clos
         if (pages.isEmpty()) Words(listOf(item.about(), "No copy on file").joinToString("\n"), 26, color = p.dim, weight = FontWeight.Bold, lines = 8)
         else if (absent > 0) {
             val some = if (absent == 1) "1 page" else "$absent pages"
-            val why = if (!state.online) "No signal to load $some" else if (state.papersMissing > 0) "Loading $some" else "Can't load $some"
+            val why = if (!state.online) "No signal to load $some" else if (state.papersMissing > 0 && state.shut == null) "Loading $some" else "Can't load $some"
             Words(why, 24, color = p.warn, weight = FontWeight.Bold, lines = 2)
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {

@@ -35,8 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import java.io.IOException
@@ -58,6 +58,7 @@ import org.olliefms.cab.core.PaperPage
 import org.olliefms.cab.core.TripNow
 import org.olliefms.cab.core.checkCall
 import org.olliefms.cab.core.geo
+import org.olliefms.cab.core.shut
 import org.olliefms.cab.core.told
 import org.olliefms.cab.ui.Bar
 import org.olliefms.cab.ui.CabTheme
@@ -248,7 +249,7 @@ class MainActivity : ComponentActivity() {
         e is OllieApiException && e.status == 401 -> "Wrong or expired code"
         e is OllieApiException && e.status == 429 -> "Too many tries. Wait a few minutes."
         e is OllieApiException && e.status == 404 -> "This server cannot pair tablets yet"
-        e is OllieException -> "No answer from the server"
+        e is OllieException -> e.shut() ?: "No answer from the server"
         else -> "Pairing failed"
     }
 

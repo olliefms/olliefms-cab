@@ -6,7 +6,6 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Duration
 import java.time.Instant
-import java.util.concurrent.TimeUnit
 import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -62,6 +61,8 @@ data class CabState(
     val online: Boolean = true,
     /** The office took this tablet off its truck: it must be paired again. */
     val removed: Boolean = false,
+    /** What to say when the company is closed or suspended: the tablet stays paired and keeps all it has to send. */
+    val shut: String? = null,
     /** The oldest action the server would not take and nobody has dismissed. */
     val refused: Refused? = null,
     val miles: Miles? = null,
@@ -79,6 +80,8 @@ data class CabState(
     val logo: File? = null,
 ) {
     val now: TripNow? get() = TripNow.of(trips)
+
+    internal val answered: Boolean get() = online && !removed && shut == null
 
     /** "162 mi left", or "1.4 mi left" when close; null when it is not known or too old to trust. */
     fun milesTo(stop: TripStop, now: Instant): String? =
@@ -108,7 +111,7 @@ class Cab(
 ) {
     private val client = OllieClient(paired.server, auth, http)
     // A page that stalls is given up soon: until then, a tablet moved to another truck could not start there.
-    private val scans = OllieClient(paired.server, auth, http.newBuilder().readTimeout(15, TimeUnit.SECONDS).build())
+    private val scans = OllieClient(paired.server, auth, http, timeoutMillis = 15_000)
     private val saved = File(directory, "last.json")
     private val syncing = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -116,6 +119,7 @@ class Cab(
     // As the server last gave it; `state` has the waiting actions on top.
     @Volatile private var known = Known()
     private val showing = Mutex()
+    @Volatile private var syncedAt: Instant? = null
     // Syncs in a row that something stopped.
     private var failures = 0
     // Syncs the server answered.
@@ -206,6 +210,16 @@ class Cab(
         wake.trySend(Unit)
     }
 
+    /**
+     * Syncs now if the last time is [after] or longer ago: on battery the tablet sleeps through its turns, until a
+     * fix wakes it. True when it does, for the caller to keep the tablet awake meanwhile.
+     */
+    fun catchUp(after: Duration): Boolean {
+        val due = syncedAt?.let { Duration.between(it, now()).abs() >= after } == true
+        if (due) hurry()
+        return due
+    }
+
     /** Says how the tablet is doing. The office hears of it every 5 minutes, and at once when power comes or goes. */
     fun report(health: TabletHealth) {
         val before = this.health
@@ -243,7 +257,7 @@ class Cab(
             val usual = if (onScreen() || state.waiting > 0) 60_000L else 300_000L
             val next = outbox.nextIn()
             val wait = when {
-                state.removed -> 300_000L
+                state.removed || state.shut != null -> 300_000L
                 next == null || !state.online -> usual
                 // Just past the time left for Undo, or what the server asked for; longer each time something stops it.
                 else -> maxOf(next + 500, if (failures > 0) 9_000L shl failures.coerceAtMost(5) else 0).coerceAtMost(usual)
@@ -255,11 +269,12 @@ class Cab(
     /** Sends what is due, then reads this tablet and its trips, and with [miles] how far the next stop is and when the truck should be there. */
     suspend fun sync(miles: Boolean = false) {
         syncing.withLock {
+            syncedAt = now()
             read()
-            if (mutable.value.run { online && !removed }) sendHealth()
+            if (mutable.value.answered) sendHealth()
         }
         // Last, with the screen up to date: the routing service can be slow.
-        if (miles && mutable.value.run { online && !removed }) readWay(known.trips)
+        if (miles && mutable.value.answered) readWay(known.trips)
     }
 
     private suspend fun read() {
@@ -268,6 +283,7 @@ class Cab(
             try {
                 outbox.flush()
             } catch (e: OllieException) {
+                if (e.shut() != null) throw e
                 stopped = e
             }
             // Even when sending stopped: one action in trouble must not leave the trip out of date.
@@ -314,16 +330,21 @@ class Cab(
             self.brand?.logo?.let { if (logos.wants(it)) fetch.trySend(Unit) } ?: logos.only(emptySet())
             failures = if (stopped == null) 0 else failures + 1
             turns.value++
-            mutable.update { it.copy(online = stopped == null || stopped is OllieApiException, removed = false) }
+            mutable.update { it.copy(online = stopped == null || stopped is OllieApiException, removed = false, shut = null) }
         } catch (e: OllieAuthException) {
-            mutable.update { it.copy(online = e.status == 401, removed = e.status == 401) }
+            val removed = e.status == 401
+            val shut = e.shut()
+            mutable.update { it.copy(online = removed || shut != null, removed = removed, shut = shut ?: it.shut.takeUnless { removed }) }
         } catch (e: OllieException) {
             failures++
-            mutable.update { it.copy(online = e is OllieApiException) }
+            // Without an answer of the server's own, or with a fault, a closed company is as closed as it was.
+            val said = e is OllieApiException && e.type != null && e.status < 500
+            mutable.update { it.copy(online = e is OllieApiException, shut = e.shut() ?: it.shut.takeUnless { said }) }
         } catch (e: IOException) {
             // The disk: what is shown stays, and a later turn tries again.
             failures++
         }
+        if (mutable.value.shut != null) outbox.forgive()
         show()
     }
 
@@ -403,7 +424,8 @@ class Cab(
     // One the server cannot give leaves the rest as good as they are.
     private suspend fun <T> part(old: T, read: suspend () -> T): T = try {
         read()
-    } catch (_: OllieApiException) {
+    } catch (e: OllieApiException) {
+        if (e.shut() != null) throw e
         old
     } catch (_: OllieResponseException) {
         old
@@ -432,7 +454,7 @@ class Cab(
         val miles = byRoad ?: plan?.takeIf { p -> p.warnings.none { it.code == HosPlanWarningsItemCodeValues.PROGRESS_ESTIMATED } }
             ?.stops?.firstOrNull()?.takeIf { it.tripStopId == stopId }?.miles
         mutable.update {
-            it.copy(miles = byRoad?.let { left -> Miles(stopId, left, at) }, estimate = miles?.let { left -> estimate(stopId, left, at, plan) })
+            it.copy(miles = byRoad?.let { left -> Miles(stopId, left, at) }, estimate = miles?.let { left -> estimate(stopId, left, truck.minutesToNextStop.takeIf { byRoad != null }, at, plan) })
         }
     }
 
