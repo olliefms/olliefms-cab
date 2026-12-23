@@ -25,14 +25,14 @@ import org.olliefms.cab.core.behindAndAboard
 import org.olliefms.cab.core.clock
 import org.olliefms.cab.core.truckLine
 
-/** What to say about location and signal, the worst first. */
+/** What to say about location and signal, the worst first; in a few letters where it is [tight]. */
 @Composable
-fun standing(state: CabState, truck: Truck) = LocalPalette.current.let { p ->
+fun standing(state: CabState, truck: Truck, tight: Boolean = false) = LocalPalette.current.let { p ->
     when {
         !truck.on -> "Location off" to p.warn
         !truck.located -> "No GPS" to p.warn
         truck.paused -> "Location paused" to p.warn
-        !state.online && state.waiting > 0 -> (if (LocalNarrow.current) "${state.waiting} to send" else "No signal, ${state.waiting} to send") to p.warn
+        !state.online && state.waiting > 0 -> (if (tight) "${state.waiting} to send" else "No signal, ${state.waiting} to send") to p.warn
         !state.online -> "No signal" to p.warn
         else -> "Location on" to p.good
     }
@@ -49,7 +49,7 @@ fun Bar(state: CabState, truck: Truck, now: Instant) {
             if (!narrow) state.logo?.let { Logo(it, state.self.brand?.name.orEmpty()) }
             // No room beside the rest in a narrow pane: what follows the truck goes under it there.
             Fit(if (narrow) listOf(truckLine) else rest.map { listOf(truckLine, it).filter(String::isNotEmpty).joinToString(" / ") }, 22, Modifier.weight(1f))
-            val (text, color) = standing(state, truck)
+            val (text, color) = standing(state, truck, tight = narrow)
             Words(text, 22, color = color, weight = FontWeight.SemiBold)
             Words(clock(now, ZoneId.systemDefault().id, now), 26)
         }
