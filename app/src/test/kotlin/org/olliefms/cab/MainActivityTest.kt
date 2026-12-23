@@ -5,9 +5,11 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Looper
+import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -18,12 +20,14 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w1280dp-h800dp-notnight")
-class DayNightTest {
+class MainActivityTest {
+    // One test: Compose stops drawing in a second activity of the same run, as its clock outlives Robolectric's.
     @Test
-    fun `follows the tablet's light and dark setting, at once`() {
+    fun `keeps the screen on, and follows the tablet's light and dark setting at once`() {
         Robolectric.buildActivity(MainActivity::class.java).use { screen ->
             screen.setup()
             val activity = screen.get()
+            assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             fun look(): Pair<Int, Boolean> {
                 shadowOf(Looper.getMainLooper()).idle()
                 val view = activity.window.decorView
