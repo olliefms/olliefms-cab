@@ -61,6 +61,20 @@ class CabTest {
                         tipReads++
                         if (tipsDown) MockResponse().setResponseCode(500) else json("""{"tripId":"t","items":[]}""")
                     }
+                    path == "/v1/me/permit-book" -> json("""{"truck":null,"trailers":[],"drivers":[],"missing":[],"items":[${papers.joinToString { """{"id":"i$it","kind":"permit",
+                        "type":"oversize","label":"Oversize","number":"88","issuer":null,"jurisdictions":["TX","OK"],"holder":{"kind":"truck","id":"tr","label":"Truck 1208"},
+                        "tripId":null,"validFrom":null,"expiresOn":"2026-12-30","status":"active","documents":[{"id":"$it","type":"permit","pages":2}]}""" }}]}""")
+                    path.startsWith("/v1/me/permit-book/documents/") -> {
+                        pagesRead += path.substringAfter("documents/")
+                        when {
+                            path.endsWith("gone/pages/2") -> MockResponse().setResponseCode(404)
+                            path.contains("broken") -> MockResponse().setResponseCode(503)
+                            path.contains("signin") -> MockResponse().setBody("<html>Sign in</html>")
+                            path.contains("slow") -> MockResponse().setBody("%PDF-" + "x".repeat(200_000)).throttleBody(1_000, 100, java.util.concurrent.TimeUnit.MILLISECONDS)
+                            path.contains("cut") -> MockResponse().setBody("%PDF-" + "x".repeat(200_000)).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
+                            else -> MockResponse().setBody("%PDF- $path")
+                        }
+                    }
                     path == "/v1/hos/available" && hoursSlow -> json("{}").setHeadersDelay(3, java.util.concurrent.TimeUnit.SECONDS)
                     path == "/v1/hos/available" && hoursLost -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
                     path == "/v1/hos/available" -> json("""{"items":[{"driver":{"id":"d","name":"Dale Harris"},"now":{"driveMinutes":247,"windowMinutes":390,
@@ -88,6 +102,8 @@ class CabTest {
     private var tipsDown = false
     private var tipReads = 0
     private var hoursSlow = false
+    private var papers = listOf<String>()
+    private val pagesRead = java.util.concurrent.CopyOnWriteArrayList<String>()
     private fun equipment() = """{"truck":null,"trailers":[${office.joinToString { """{"id":"id$it","unitNumber":"$it","plate":null,"plateState":null,
         "vin":null,"inspectionDueOn":null,"registrationExpiresOn":null,"outOfService":false,"outOfServiceReason":null,"type":"dry_van"}""" }}]}"""
     private val hooks = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -265,6 +281,87 @@ class CabTest {
         val syncing = launch(Dispatchers.IO) { cab.sync() }
         withTimeout(2_000) { cab.state.first { it.now != null } }
         syncing.cancel()
+    }
+
+    @Test
+    fun `keeps the permit book's pages for no signal, and forgets papers taken out of it`() = runBlocking {
+        papers = listOf("doc", "gone")
+        val cab = cab()
+        cab.sync()
+        assertEquals(4, cab.state.value.papersMissing)
+        cab.fetchPapers()
+        cab.fetchPapers()
+        // One refused is not asked for over and over.
+        assertEquals(listOf("doc/pages/1", "doc/pages/2", "gone/pages/1", "gone/pages/2"), pagesRead.toList())
+        assertEquals(0, cab.state.value.papersMissing)
+
+        down = true
+        val again = cab()
+        again.load()
+        again.sync()
+        val item = again.state.value.book!!.items.first()
+        assertEquals("%PDF- /v1/me/permit-book/documents/doc/pages/2", again.paper(item.pages()[1])!!.readText())
+        assertEquals("No. 88, TX OK, Truck 1208", item.about())
+        assertEquals("Expires Dec 30, 2026" to true, item.term(time, java.time.ZoneId.of("America/Chicago")))
+        assertEquals("Expired Dec 30, 2026" to true, item.term(Instant.parse("2026-12-31T06:00:00Z"), java.time.ZoneId.of("America/Chicago")))
+
+        down = false
+        papers = listOf("gone")
+        time = time.plusSeconds(900)
+        again.sync()
+        assertNull(again.paper(PaperPage("doc", 1)))
+        assertEquals("%PDF- /v1/me/permit-book/documents/gone/pages/1", again.paper(PaperPage("gone", 1))!!.readText())
+
+        self = """{"id":"p","kind":"device","tablet":{"permitBook":false}}"""
+        again.sync()
+        assertNull(again.state.value.book)
+        assertTrue(File(dir, "papers").list().isNullOrEmpty())
+        assertNull(again.paper(PaperPage("gone", 1)))
+    }
+
+    @Test
+    fun `a page that cannot be had waits longer each time and holds up no other`() = runBlocking {
+        papers = listOf("broken", "signin", "cut", "doc")
+        val cab = cab()
+        cab.sync()
+        repeat(3) { cab.fetchPapers() }
+        assertEquals(papers.flatMap { listOf("$it/pages/1", "$it/pages/2") }, pagesRead.distinct())
+        val once = pagesRead.size
+        assertTrue(cab.paper(PaperPage("doc", 2)) != null)
+        listOf("broken", "signin", "cut").forEach { assertNull(cab.paper(PaperPage(it, 1))) }
+        time = time.plusSeconds(60)
+        cab.fetchPapers()
+        assertTrue(pagesRead.size > once)
+        val twice = pagesRead.size
+        time = time.plusSeconds(60)
+        cab.fetchPapers()
+        assertEquals(twice, pagesRead.size)
+    }
+
+    @Test
+    fun `running fetches the pages by itself, and stops at once in the middle of one`() = runBlocking {
+        papers = listOf("doc", "slow")
+        val cab = cab()
+        val running = launch(Dispatchers.Default) { cab.run { true } }
+        withTimeout(10_000) { while (cab.paper(PaperPage("doc", 2)) == null || pagesRead.none { "slow" in it }) kotlinx.coroutines.delay(20) }
+        val began = System.nanoTime()
+        running.cancel()
+        withTimeout(10_000) { running.join() }
+        assertTrue(System.nanoTime() - began < 8_000_000_000)
+        assertNull(cab.paper(PaperPage("slow", 1)))
+    }
+
+    @Test
+    fun `a paper before its time says when it starts`() {
+        val item = org.olliefms.sdk.models.PermitBookItemsItem(
+            id = "a", kind = "filing", type = "irp_cab_card", label = "Cab card", number = null, issuer = null, jurisdictions = emptyList(),
+            holder = org.olliefms.sdk.models.PermitBookItemsItemHolder("truck", "tr", "Truck 1208"), tripId = null,
+            validFrom = "2027-02-01", expiresOn = "2027-12-30", status = "pending", documents = emptyList(),
+        )
+        val zone = java.time.ZoneId.of("America/Chicago")
+        assertEquals("Starts Feb 1, 2027" to true, item.term(time, zone))
+        assertEquals("Expires Dec 30, 2027" to false, item.term(Instant.parse("2027-02-01T06:00:00Z"), zone))
+        assertNull(item.copy(validFrom = null, expiresOn = null).term(time, zone))
     }
 
     @Test
