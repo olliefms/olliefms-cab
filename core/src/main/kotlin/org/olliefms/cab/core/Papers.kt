@@ -26,31 +26,31 @@ data class PaperPage(val documentId: String, val page: Long) {
     internal val name = "$documentId-$page"
 }
 
+internal fun PermitBook.pages(): List<PaperPage> = items.flatMap { it.pages() }.distinct()
+
 fun PermitBookItemsItem.pages(): List<PaperPage> = documents.flatMap { d -> (1..d.pages).map { PaperPage(d.id, it) } }
 
-/** The pages of the permit book, kept to show at an inspection without signal. A page never changes on the server. */
-internal class Papers(private val directory: File, private val now: () -> Instant) {
-    // Pages that could not be had, by name: how often, and when to ask again. The server logs every time one is read.
+/** Files kept to show without signal: the pages of the permit book, and the company's logo. None ever changes on the server. */
+internal class Kept(private val directory: File, private val now: () -> Instant) {
+    // Files that could not be had, by name: how often, and when to ask again. The server logs every time one is read.
     private val held = ConcurrentHashMap<String, Pair<Int, Instant>>()
 
-    fun file(page: PaperPage): File? = File(directory, page.name).takeIf { SAFE.matches(page.name) && it.isFile }
+    fun file(name: String): File? = File(directory, name).takeIf { SAFE.matches(name) && it.isFile }
 
-    /** The pages to ask for now. */
-    fun wanted(book: PermitBook): List<PaperPage> = book.items.flatMap { it.pages() }.distinct()
-        .filter { SAFE.matches(it.name) && file(it) == null && held[it.name]?.second?.isAfter(now()) != true }
+    /** Whether to ask for it now. */
+    fun wants(name: String): Boolean = SAFE.matches(name) && file(name) == null && held[name]?.second?.isAfter(now()) != true
 
-    /** Forgets the pages of papers no longer in the book. */
-    suspend fun only(book: PermitBook?): Unit = withContext(Dispatchers.IO) {
-        val listed = book?.items.orEmpty().flatMap { it.pages() }.map { it.name }.toSet()
-        // One being fetched is kept by its page's name too.
+    /** Forgets all but these. */
+    suspend fun only(listed: Set<String>): Unit = withContext(Dispatchers.IO) {
+        // One being fetched is kept by its own name too.
         directory.listFiles().orEmpty().filter { it.name.removeSuffix(TEMP) !in listed }.forEach { it.delete() }
         held.keys.retainAll(listed)
     }
 
     /** False when nothing can be kept or asked for now, so the rest need not be tried. */
-    suspend fun fetch(page: PaperPage, read: suspend () -> ResponseBody): Boolean = withContext(Dispatchers.IO) {
+    suspend fun fetch(name: String, read: suspend () -> ResponseBody): Boolean = withContext(Dispatchers.IO) {
         if (!directory.isDirectory && !directory.mkdirs() || directory.usableSpace < ROOM) return@withContext false
-        val temp = File(directory, page.name + TEMP)
+        val temp = File(directory, name + TEMP)
         try {
             read().use { body ->
                 temp.outputStream().use { out ->
@@ -68,29 +68,29 @@ internal class Papers(private val directory: File, private val now: () -> Instan
                     out.fd.sync()
                 }
             }
-            Files.move(temp.toPath(), File(directory, page.name).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            held.remove(page.name)
+            Files.move(temp.toPath(), File(directory, name).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            held.remove(name)
             true
         } catch (_: OllieNetworkException) {
             false
         } catch (_: OllieAuthException) {
             false
         } catch (e: OllieApiException) {
-            hold(page)
+            hold(name)
             e.status != 401 && e.status != 429
         } catch (_: OllieException) {
-            hold(page)
+            hold(name)
             true
         } catch (_: IOException) {
             temp.delete()
-            hold(page)
+            hold(name)
             true
         }
     }
 
-    private fun hold(page: PaperPage) {
-        val tries = held[page.name]?.first ?: 0
-        held[page.name] = tries + 1 to now().plusSeconds(WAITS[tries.coerceAtMost(WAITS.lastIndex)])
+    private fun hold(name: String) {
+        val tries = held[name]?.first ?: 0
+        held[name] = tries + 1 to now().plusSeconds(WAITS[tries.coerceAtMost(WAITS.lastIndex)])
     }
 
     // The kinds of file the server takes, by their first bytes. A sign-in page from something in between is none.
@@ -105,7 +105,7 @@ internal class Papers(private val directory: File, private val now: () -> Instan
         const val KIND = 12
         const val ROOM = 50L * 1024 * 1024
         val WAITS = listOf(60L, 300, 900, 3_600)
-        val SAFE = Regex("[A-Za-z0-9-]+")
+        val SAFE = Regex("[A-Za-z0-9-]+(\\.[a-z]{3,4})?")
     }
 }
 

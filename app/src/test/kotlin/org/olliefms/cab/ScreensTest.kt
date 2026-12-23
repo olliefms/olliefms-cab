@@ -1,5 +1,6 @@
 package org.olliefms.cab
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import org.olliefms.cab.ui.LocalNarrow
 import androidx.compose.runtime.CompositionLocalProvider
@@ -40,6 +41,7 @@ import org.olliefms.cab.core.TabletChoices
 import org.olliefms.cab.core.TabletSelf
 import org.olliefms.cab.core.Trailer
 import org.olliefms.cab.core.TripNow
+import org.olliefms.cab.ui.Bar
 import org.olliefms.cab.ui.CabTheme
 import org.olliefms.cab.ui.Doing
 import org.olliefms.cab.ui.DrivingScreen
@@ -113,7 +115,7 @@ class ScreensTest {
         listOf(
             Trip(
                 id = "trip", tripNumber = "4471", status = "in_transit", truck = null, drivers = emptyList(), trailers = emptyList(),
-                previousTripId = null, loadedMiles = null, deadheadMiles = null, notes = null, dispatch = null, startedAt = null,
+                previousTripId = null, loadedMiles = null, deadheadMiles = null, loadedMilesSource = null, deadheadMilesSource = null, notes = null, dispatch = null, startedAt = null,
                 deliveredAt = null, unscheduledStops = 0, completion = null, cancellation = null, createdBy = "u",
                 createdAt = "2026-12-23T00:00:00Z", updatedAt = "2026-12-23T00:00:00Z",
                 stops = listOf(
@@ -136,9 +138,37 @@ class ScreensTest {
     private val hooked = listOf(Trailer.numbered("5312").copy(type = "dry_van"))
     private val crew = listOf(HoursLeft("d", "Dale Harris", 247, 390, 2_130, "driving", "2026-12-23T18:05:00Z", null, now.toString()), HoursLeft("e", "Ana Ruiz"))
 
-    private fun show(day: Boolean = false, content: @Composable () -> Unit) = compose.setContent { CabTheme(day, content) }
+    private fun show(day: Boolean = false, content: @Composable () -> Unit) = compose.setContent { CabTheme(day, content = content) }
     private fun picture(name: String) = compose.onRoot().captureRoboImage("build/screens/$name.png")
     private fun press(label: String) = compose.onNodeWithText(label).performClick()
+
+    // A see-through mark of one colour, as many logos are.
+    private fun logo(name: String, color: Int) = File.createTempFile(name, ".png").apply {
+        deleteOnExit()
+        val picture = Bitmap.createBitmap(300, 100, Bitmap.Config.ARGB_8888)
+        for (x in 0 until 300) for (y in 0 until 100) if ((x / 50 + y / 50) % 2 == 0) picture.setPixel(x, y, color)
+        outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun company(name: String, day: Boolean, color: String, mark: Int) {
+        val s = state().let { it.copy(self = it.self.copy(brand = TabletSelf.Brand("Ridgeway Freight", color)), logo = logo(name, mark)) }
+        compose.setContent {
+            CabTheme(day, color) {
+                Column {
+                    Bar(s, Truck(located = true, on = true), now)
+                    StoppedScreen(s, now, doing)
+                }
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Ridgeway Freight").fetchSemanticsNodes().isNotEmpty() }
+        picture(name)
+    }
+
+    @Test
+    fun `a company's own look at night`() = company("company-night", false, "#7a1020", 0xFF7A1020.toInt())
+
+    @Test
+    fun `a company's own look by day`() = company("company-day", true, "#f2b705", 0xFFF2F2F2.toInt())
 
     @Test
     fun `driving has nothing to press`() {

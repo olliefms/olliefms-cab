@@ -23,6 +23,8 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.olliefms.sdk.models.FacilityTip
 import org.olliefms.sdk.models.FacilityTipPlace
 import org.olliefms.sdk.OllieJson
+import org.olliefms.sdk.Opt
+import org.olliefms.sdk.models.TabletHealth
 import org.olliefms.sdk.models.Trip
 
 class CabTest {
@@ -44,8 +46,18 @@ class CabTest {
                     path == "/v1/devices/dev/unlock" ->
                         if (retired) MockResponse().setResponseCode(401)
                         else json("""{"token":"olldv_x","expiresAt":"2099-01-01T00:00:00Z"}""")
-                    path == "/v1/me" -> json(self)
-                    path == "/v1/me/equipment" -> json(equipment())
+                    path == "/v1/me" -> json(self).also { reads += "me" }
+                    path == "/v1/me/changes" -> versions?.let { json(it) } ?: MockResponse().setResponseCode(404)
+                    path == "/v1/me/changes/stream" -> versions?.let {
+                        streams++
+                        MockResponse().setHeader("Content-Type", "text/event-stream").setBody("id: 1\nevent: versions\ndata: $it\n\n")
+                    } ?: MockResponse().setResponseCode(404)
+                    path == "/v1/me/health" -> MockResponse().setResponseCode(204).also { health += request.body.readUtf8() }
+                    path.startsWith("/brand/logo/") -> {
+                        reads += path
+                        MockResponse().setBody(if (path.endsWith("bad.png")) "<html>" else "RIFF1234WEBP")
+                    }
+                    path == "/v1/me/equipment" -> json(equipment()).also { reads += "equipment" }
                     path == "/v1/me/equipment/trailers" -> {
                         val body = request.body.readUtf8()
                         hooks += body
@@ -83,7 +95,7 @@ class CabTest {
                         "split":null,"source":"device","notes":null,"createdBy":"p","createdAt":"2026-12-23T17:00:00Z"}},{"driver":{"id":"e","name":"Ana Ruiz"},"now":null,
                         "unusable":"none","entered":null}],"nextCursor":null}""")
                     path == "/v1/trips" && tripsDown -> MockResponse().setResponseCode(500)
-                    path == "/v1/trips" -> json("""{"items":${OllieJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(Trip.serializer()), trips)},"nextCursor":null}""")
+                    path == "/v1/trips" -> json("""{"items":${OllieJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(Trip.serializer()), trips)},"nextCursor":null}""").also { reads += "trips" }
                     refusing && path.startsWith("/v1/trips/t/stops/") -> MockResponse().setResponseCode(409)
                         .setHeader("Content-Type", "application/problem+json").setBody("""{"type":"https://olliefms.org/problems/$refusal","title":"Stops out of order","status":409}""")
                     path == "/v1/trips/t/route" -> route?.let(::json) ?: MockResponse().setResponseCode(500)
@@ -106,6 +118,10 @@ class CabTest {
     private val pagesRead = java.util.concurrent.CopyOnWriteArrayList<String>()
     private fun equipment() = """{"truck":null,"trailers":[${office.joinToString { """{"id":"id$it","unitNumber":"$it","plate":null,"plateState":null,
         "vin":null,"inspectionDueOn":null,"registrationExpiresOn":null,"outOfService":false,"outOfServiceReason":null,"type":"dry_van"}""" }}]}"""
+    private var versions: String? = null
+    @Volatile private var streams = 0
+    private val reads = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val health = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val hooks = java.util.concurrent.CopyOnWriteArrayList<String>()
     private var hoursLost = false
 
@@ -426,6 +442,148 @@ class CabTest {
         cab.sync()
         assertNull(cab.state.value.refused)
         assertEquals(0, cab.state.value.waiting)
+    }
+
+    private fun versions(trip: Int = 1, tips: Int = 1, choices: Int = 1, crew: Int = 1, equipment: Int = 1, brand: Int = 1) =
+        """{"trip":"$trip","tips":"$tips","choices":"$choices","crew":"$crew","equipment":"$equipment","brand":"$brand"}"""
+
+    @Test
+    fun `only what the office changed is read again`() = runBlocking {
+        versions = versions()
+        val cab = cab()
+        suspend fun read(): List<String> {
+            reads.clear()
+            tipReads = 0
+            cab.sync()
+            return reads.toList() + List(tipReads) { "tips" }
+        }
+        assertEquals(listOf("me", "trips", "equipment", "tips"), read())
+        // However long nothing changes.
+        time = time.plusSeconds(3_600)
+        assertEquals(emptyList(), read())
+        versions = versions(trip = 2)
+        trips = listOf(trip("t", "in_transit", stop("a", 1)))
+        assertEquals(listOf("trips", "tips"), read())
+        assertEquals(1, cab.state.value.now!!.stops.size)
+        versions = versions(trip = 2, tips = 2)
+        assertEquals(listOf("tips"), read())
+        versions = versions(trip = 2, tips = 2, crew = 2)
+        assertEquals(listOf("me"), read())
+        versions = versions(trip = 2, tips = 2, crew = 2, equipment = 2)
+        assertEquals(listOf("equipment"), read())
+        versions = versions(trip = 2, tips = 2, crew = 2, equipment = 2, choices = 2)
+        assertEquals(listOf("me", "trips", "equipment", "tips"), read())
+    }
+
+    @Test
+    fun `the open line brings a change in at once`() = runBlocking {
+        versions = versions()
+        val cab = cab()
+        val running = launch(Dispatchers.Default) { cab.run { false } }
+        withTimeout(10_000) { cab.state.first { it.now != null } }
+        val listening = launch(Dispatchers.Default) { cab.listen() }
+        withTimeout(10_000) { while (streams == 0) kotlinx.coroutines.delay(20) }
+        trips = listOf(trip("t", "in_transit", stop("a", 1)))
+        versions = versions(trip = 2)
+        // The usual turn is 5 minutes away.
+        withTimeout(10_000) { cab.state.first { it.now?.stops?.size == 1 } }
+        listening.cancel()
+        running.cancel()
+    }
+
+    @Test
+    fun `what failed to be read is asked for again, and so is what the driver changed`() = runBlocking {
+        versions = versions()
+        tripsDown = true
+        val cab = cab()
+        cab.sync()
+        assertNull(cab.state.value.now)
+        tripsDown = false
+        cab.sync()
+        assertEquals("a", cab.state.value.now?.current?.id)
+        reads.clear()
+        cab.act(Action.Arrive("t", "a", time.toString()))
+        time = time.plusSeconds(8)
+        cab.sync()
+        assertTrue("trips" in reads)
+    }
+
+    @Test
+    fun `the office hears how the tablet is doing every 5 minutes, and when power goes`() = runBlocking {
+        val cab = cab()
+        val well = TabletHealth(Opt.of(80L), Opt.of(true), "0.1.0", Opt.of("Android 16"))
+        cab.report(well)
+        down = true
+        cab.act(Action.CheckCall("t", org.olliefms.sdk.models.CheckCallCreate(status = "on_schedule")))
+        time = time.plusSeconds(8)
+        cab.sync()
+        assertTrue(health.isEmpty())
+        down = false
+        cab.reporter.record(35.0, -90.0, time)
+        repeat(3) { cab.sync() }
+        cab.report(well.copy(batteryPercent = Opt.of(79L)))
+        cab.sync()
+        // The check call, which waits its turn after the failure, and the point.
+        assertEquals(listOf("""{"batteryPercent":80,"onPower":true,"appVersion":"0.1.0","osVersion":"Android 16","unsent":2}"""), health)
+        cab.report(well.copy(onPower = Opt.of(false)))
+        cab.sync()
+        assertEquals(2, health.size)
+        time = time.plusSeconds(300)
+        cab.sync()
+        assertEquals(3, health.size)
+    }
+
+    @Test
+    fun `the company's logo is kept, and goes when it changes`() = runBlocking {
+        fun brand(logo: String?) { self = """{"id":"p","kind":"device","brand":{"name":"Ridge","mainColor":"#1f6f43","logoUrl":${logo?.let { "\"/brand/logo/$it\"" }}}}""" }
+        brand("aa11.png")
+        val cab = cab()
+        cab.sync()
+        assertNull(cab.state.value.logo)
+        cab.fetchLogo()
+        val first = cab.state.value.logo!!
+        assertEquals("aa11.png", first.name)
+        assertEquals("#1f6f43", cab.state.value.self.brand?.mainColor)
+        cab.sync()
+        repeat(2) { cab.fetchLogo() }
+        assertEquals(1, reads.count { "logo" in it })
+        val again = cab()
+        down = true
+        again.load()
+        assertEquals(first, again.state.value.logo)
+        down = false
+        brand("bad.png")
+        cab.sync()
+        repeat(2) { cab.fetchLogo() }
+        assertNull(cab.state.value.logo)
+        assertEquals(2, reads.count { "logo" in it })
+        brand("bb22.png")
+        cab.sync()
+        cab.fetchLogo()
+        assertEquals("bb22.png", cab.state.value.logo?.name)
+        assertFalse(first.exists())
+        brand(null)
+        cab.sync()
+        assertNull(cab.state.value.logo)
+        assertTrue(File(dir, "logo").listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun `a company's color is moved only as far as it takes to be seen`() {
+        val night = 0x1D2925
+        val day = 0xEAF1EE
+        // Fine as they are.
+        assertEquals(MainColor(0xF2B705, 0), mainColor("#F2B705", night))
+        assertEquals(MainColor(0x1F3F8F, 0xFFFFFF), mainColor("#1f3f8f", day))
+        for (color in listOf("#000000", "#ffffff", "#1f3f8f", "#f2b705", "#808080", "#ff0000", "#0000ff", "#1d2925", "#eaf1ee")) for (ground in listOf(night, day)) {
+            val c = mainColor(color, ground)!!
+            assertTrue(contrast(c.back, ground) >= 3.0, "$color ${contrast(c.back, ground)}")
+            assertTrue(contrast(c.back, c.ink) >= 4.5, "$color words")
+        }
+        // Maroon at night is a brighter red, not a pink.
+        val red = mainColor("#7a1020", night)!!.back
+        assertTrue(red shr 16 > 3 * (red and 0xFF), red.toString(16))
+        assertEquals(listOf(null, null, null), listOf(null, "green", "#fff").map { mainColor(it, night) })
     }
 
     @Test

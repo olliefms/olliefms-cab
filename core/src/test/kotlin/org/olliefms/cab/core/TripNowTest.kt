@@ -28,7 +28,7 @@ fun stop(id: String, position: Long, due: String? = null, arrived: String? = nul
 
 fun trip(id: String, status: String, vararg stops: TripStop) = Trip(
     id = id, tripNumber = id, status = status, truck = null, drivers = emptyList(), trailers = emptyList(),
-    previousTripId = null, loadedMiles = null, deadheadMiles = null, notes = null, stops = stops.toList(),
+    previousTripId = null, loadedMiles = null, deadheadMiles = null, loadedMilesSource = null, deadheadMilesSource = null, notes = null, stops = stops.toList(),
     dispatch = null, startedAt = null, deliveredAt = null, unscheduledStops = 0, completion = null,
     cancellation = null, createdBy = "u", createdAt = "2026-12-23T00:00:00Z", updatedAt = "2026-12-23T00:00:00Z",
 )

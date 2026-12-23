@@ -1,7 +1,7 @@
 # Working on OllieFMS Cab
 
 The design record, with the reasons, is https://claude.ai/artifact/RSjKocoLeyRxFaKGvzfuvv
-(CB1 to CB18). The mockups are https://claude.ai/artifact/E1EzY5tept3k6WNaxRMmC8.
+(CB1 to CB21). The mockups are https://claude.ai/artifact/E1EzY5tept3k6WNaxRMmC8.
 
 ## Layout
 
@@ -13,7 +13,10 @@ The design record, with the reasons, is https://claude.ai/artifact/RSjKocoLeyRxF
   - `CheckCalls.kt`: what a check call and its new ETA send.
   - `Trailers.kt`, `Hours.kt`, `Tips.kt`: hooking and dropping, hours left for planning, and what drivers say of a stop.
   - `Papers.kt`: the permit book, its pages kept as files; `Cab.fetchPapers` gets them beside the sync, not in it.
+    The company's logo is kept the same way.
   - `Cab.kt`: a paired tablet, tying these together with the server and what is saved on disk.
+    A sync asks for the server's versions first and reads only what differs; `listen` makes one happen at once.
+  - `Brand.kt`: the company's own colour, moved until it can be seen by night and by day.
   - `Tablet.kt`: the company's choices, and calls the SDK does not have yet.
   - `Outbox.kt`: keeps what the driver did until the server has it.
 - `app/`: the Android app.
