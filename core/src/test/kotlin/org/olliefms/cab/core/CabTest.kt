@@ -1,0 +1,177 @@
+package org.olliefms.cab.core
+
+import java.io.File
+import java.nio.file.Files
+import java.time.Instant
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.olliefms.sdk.OllieJson
+import org.olliefms.sdk.models.Trip
+
+class CabTest {
+    private var trips = listOf(trip("t", "in_transit", stop("a", 1), stop("b", 2)))
+    private var down = false
+    private var retired = false
+    private var tripsDown = false
+    private var refusing = false
+    private var refusal = "stop-order"
+    private var route: String? = null
+    private var self = """{"id":"p","kind":"device","truck":{"id":"tr","unitNumber":"1208"},
+        "roster":[{"driverProfileId":"d","name":"Dale Harris"}],"tablet":{"hours":false,"locationOffCharger":"paused"}}"""
+    private val server = MockWebServer().apply {
+        dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path!!.substringBefore('?')
+                return when {
+                    down -> MockResponse().setResponseCode(502)
+                    path == "/v1/devices/dev/unlock" ->
+                        if (retired) MockResponse().setResponseCode(401)
+                        else json("""{"token":"olldv_x","expiresAt":"2099-01-01T00:00:00Z"}""")
+                    path == "/v1/me" -> json(self)
+                    path == "/v1/trips" && tripsDown -> MockResponse().setResponseCode(500)
+                    path == "/v1/trips" -> json("""{"items":${OllieJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(Trip.serializer()), trips)},"nextCursor":null}""")
+                    refusing && path.startsWith("/v1/trips/t/stops/") -> MockResponse().setResponseCode(409)
+                        .setHeader("Content-Type", "application/problem+json").setBody("""{"type":"https://olliefms.org/problems/$refusal","title":"Stops out of order","status":409}""")
+                    path == "/v1/trips/t/route" -> route?.let(::json) ?: MockResponse().setResponseCode(500)
+                    path.startsWith("/v1/trips/t/stops/") -> json(OllieJson.encodeToString(Trip.serializer(), trips[0]))
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        start()
+    }
+    private val dir: File = Files.createTempDirectory("cab").toFile()
+    private var time = Instant.parse("2026-12-23T18:00:00Z")
+
+    private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+    private fun cab() = Cab(PairedTablet(server.url("/").toString().trimEnd('/'), "dev", "Cab 1208", "s3cret"), dir, OkHttpClient(), { time })
+
+    @AfterTest
+    fun stop() {
+        server.shutdown()
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun `knows its truck, crew and choices, and keeps them without signal`() = runBlocking {
+        cab().sync()
+        down = true
+        val cab = cab()
+        cab.load()
+        cab.sync()
+        val s = cab.state.value
+        assertFalse(s.online || s.removed)
+        assertEquals("1208", s.self.truck?.unitNumber)
+        assertEquals("Dale Harris", s.self.roster.single().name)
+        assertEquals(listOf(true, false, false), s.self.tablet.run { listOf(trip, hours, photos) })
+        assertEquals("paused", s.self.tablet.locationOffCharger)
+        assertEquals("a", s.now?.current?.id)
+    }
+
+    @Test
+    fun `an arrival shows at once, survives a restart, and is not asked for again after sending`() = runBlocking {
+        val cab = cab()
+        cab.sync()
+        val key = cab.act(Action.Arrive("t", "a", time.toString()))
+        assertTrue(cab.state.value.now!!.arrived)
+        assertTrue(cab.undo(key))
+        assertFalse(cab.state.value.now!!.arrived)
+
+        cab.act(Action.Arrive("t", "a", time.toString()))
+        val again = cab()
+        again.load()
+        assertTrue(again.state.value.now!!.arrived)
+        assertEquals(1, again.state.value.waiting)
+
+        time = time.plusSeconds(8)
+        tripsDown = true
+        again.sync()
+        assertEquals(0, again.state.value.waiting)
+        assertTrue(again.state.value.now!!.arrived)
+    }
+
+    @Test
+    fun `each refusal is shown until dismissed, unless the server had it already`() = runBlocking {
+        refusing = true
+        val cab = cab()
+        cab.sync()
+        cab.act(Action.Arrive("t", "a", time.toString()))
+        cab.act(Action.Arrive("t", "b", time.toString()))
+        time = time.plusSeconds(8)
+        cab.sync()
+        val again = cab()
+        again.load()
+        val first = again.state.value.refused!!
+        assertEquals("a", (first.queued.action as Action.Arrive).stopId)
+        assertTrue(again.state.value.told(first).endsWith("not taken: Stops out of order"))
+        again.dismiss(first)
+        assertEquals("b", (again.state.value.refused!!.queued.action as Action.Arrive).stopId)
+        trips = listOf(trip("t", "in_transit", stop("a", 1), stop("b", 2).copy(actualArrival = time.toString())))
+        again.sync()
+        assertNull(again.state.value.refused)
+    }
+
+    @Test
+    fun `a refusal about a trip that is over is not shown`() = runBlocking {
+        val cab = cab()
+        cab.sync()
+        refusing = true
+        refusal = "trip-state"
+        cab.act(Action.Depart("t", "b", time.toString()))
+        trips = emptyList()
+        time = time.plusSeconds(8)
+        cab.sync()
+        assertNull(cab.state.value.refused)
+        assertEquals(0, cab.state.value.waiting)
+    }
+
+    @Test
+    fun `miles to the next stop, while they are fresh`() = runBlocking {
+        val cab = cab()
+        cab.sync(miles = true)
+        assertTrue(cab.state.value.online && cab.state.value.miles == null)
+        fun leg(stop: String, progress: String) = """{"fromStopId":null,"stopId":"$stop","loaded":true,"kind":"road","progress":"$progress","miles":null,"hazmat":"none","issue":null,"driven":null,"ahead":null}"""
+        route = """{"provider":"valhalla","status":"ready","attribution":null,"legs":[${leg("a", "current")},${leg("b", "ahead")}],
+            "truck":{"recordedAt":"$time","onRoute":true,"milesFromRoute":0,"milesToNextStop":161.6}}"""
+        cab.sync(miles = true)
+        val s = cab.state.value
+        assertEquals("162 mi", s.milesTo(s.now!!.stops[0], time.plusSeconds(500)))
+        assertNull(s.milesTo(s.now!!.stops[1], time))
+        assertNull(s.milesTo(s.now!!.stops[0], time.plusSeconds(601)))
+    }
+
+    @Test
+    fun `a tablet the office removed says so, and comes back if it is let in again`() = runBlocking {
+        val cab = cab()
+        retired = true
+        cab.sync()
+        assertTrue(cab.state.value.removed)
+        retired = false
+        cab.sync()
+        assertFalse(cab.state.value.removed)
+    }
+
+    @Test
+    fun `reads no trips when nothing on the tablet uses them`() = runBlocking {
+        self = """{"id":"p","kind":"device","tablet":{"trip":false,"checkCalls":false,"hours":false}}"""
+        val cab = cab()
+        cab.sync()
+        assertNull(cab.state.value.now)
+        assertTrue(List(server.requestCount) { server.takeRequest().path!! }.none { it.startsWith("/v1/trips") })
+    }
+
+    @Test
+    fun `the secret stays out of logs`() {
+        assertFalse("s3cret" in PairedTablet("https://a.com", "dev", "Cab", "s3cret").toString())
+    }
+}

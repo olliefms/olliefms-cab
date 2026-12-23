@@ -1,0 +1,257 @@
+package org.olliefms.cab.core
+
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.time.Duration
+import java.time.Instant
+import kotlin.math.roundToLong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import okhttp3.OkHttpClient
+import org.olliefms.sdk.OllieApiException
+import org.olliefms.sdk.OllieAuthException
+import org.olliefms.sdk.OllieClient
+import org.olliefms.sdk.OllieException
+import org.olliefms.sdk.OllieJson
+import org.olliefms.sdk.RequestOptions
+import org.olliefms.sdk.RetryPolicy
+import org.olliefms.sdk.auth.DeviceCredential
+import org.olliefms.sdk.auth.TokenProvider
+import org.olliefms.sdk.models.Trip
+import org.olliefms.sdk.models.TripStop
+import org.olliefms.sdk.positions.FilePositionQueue
+import org.olliefms.sdk.positions.PositionReporter
+
+/** Miles by road to a stop, from where the server last saw the truck. */
+data class Miles(val stopId: String, val miles: Double, val at: Instant)
+
+/** What the screens show. */
+data class CabState(
+    val self: TabletSelf = TabletSelf(),
+    /** The trips with what the driver did already in them, sent or not. */
+    val trips: List<Trip> = emptyList(),
+    /** Actions not sent yet. */
+    val waiting: Int = 0,
+    /** Whether the server answered last time. */
+    val online: Boolean = true,
+    /** The office took this tablet off its truck: it must be paired again. */
+    val removed: Boolean = false,
+    /** The oldest action the server would not take and nobody has dismissed. */
+    val refused: Refused? = null,
+    val miles: Miles? = null,
+) {
+    val now: TripNow? get() = TripNow.of(trips)
+
+    /** "162 mi", or null when it is not known or too old to trust. */
+    fun milesTo(stop: TripStop, now: Instant): String? =
+        miles?.takeIf { it.stopId == stop.id && Duration.between(it.at, now) < MILES_LAST }?.let { "${it.miles.roundToLong()} mi" }
+
+    private companion object {
+        // A parked truck sends a point every 5 minutes.
+        val MILES_LAST: Duration = Duration.ofMinutes(10)
+    }
+}
+
+/**
+ * A paired tablet: what it knows, what it has still to send, and its location.
+ * Everything is kept under [directory], which is this pairing's alone, so that
+ * a tablet moved to another truck never sends the old truck's points as its own.
+ */
+class Cab(
+    paired: PairedTablet,
+    private val directory: File,
+    http: OkHttpClient,
+    private val now: () -> Instant = Instant::now,
+    auth: TokenProvider = DeviceCredential(paired.server, paired.deviceId, paired.secret, http),
+) {
+    private val client = OllieClient(paired.server, auth, http)
+    private val saved = File(directory, "last.json")
+    private val syncing = Mutex()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    // As the server last gave it; `state` has the waiting actions on top.
+    @Volatile private var known = Known()
+    private val showing = Mutex()
+    // Syncs in a row that something stopped.
+    private var failures = 0
+    private val mutable = MutableStateFlow(CabState())
+    val state: StateFlow<CabState> = mutable.asStateFlow()
+
+    val reporter = PositionReporter(client, FilePositionQueue(File(directory, "positions")))
+
+    private val outbox = Outbox(
+        File(directory, "actions"),
+        client,
+        now,
+        // Into what is saved too: with no answer to the reading that follows,
+        // the screen must not ask for the same thing again.
+        onSent = { sent -> save(known.copy(trips = known.trips.with(sent.action))) },
+    )
+
+    @Serializable
+    private data class Known(val self: TabletSelf = TabletSelf(), val trips: List<Trip> = emptyList())
+
+    /** Shows what was known before the app started. Call once, first. */
+    suspend fun load() {
+        known = withContext(Dispatchers.IO) {
+            runCatching { OllieJson.decodeFromString(Known.serializer(), saved.readText()) }.getOrDefault(Known())
+        }
+        show()
+    }
+
+    /** Keeps what the driver did and shows it at once. Returns its key, for [undo]. */
+    suspend fun act(action: Action): String {
+        val key = outbox.add(action).single().key
+        show()
+        wake.trySend(Unit)
+        return key
+    }
+
+    /** False when it has already gone. */
+    suspend fun undo(key: String): Boolean = outbox.undo(key).also { show() }
+
+    suspend fun dismiss(refused: Refused) {
+        outbox.dismiss(refused.queued.key)
+        show()
+    }
+
+    /** Syncs now rather than at the next turn: the app came on screen, or the network came back. */
+    fun hurry() {
+        wake.trySend(Unit)
+    }
+
+    /** Sends and reads, until cancelled. [onScreen] says whether anybody can see the app. */
+    suspend fun run(onScreen: () -> Boolean) {
+        while (true) {
+            sync(onScreen())
+            val state = mutable.value
+            val usual = if (onScreen() || state.waiting > 0) 60_000L else 300_000L
+            val next = outbox.nextIn()
+            val wait = when {
+                state.removed -> 300_000L
+                next == null || !state.online -> usual
+                // Just past the time left for Undo, or what the server asked for; longer each time something stops it.
+                else -> maxOf(next + 500, if (failures > 0) 9_000L shl failures.coerceAtMost(5) else 0).coerceAtMost(usual)
+            }
+            withTimeoutOrNull(wait) { wake.receive() }
+        }
+    }
+
+    /** Sends what is due, then reads this tablet and its trips, and with [miles] how far the next stop is. */
+    suspend fun sync(miles: Boolean = false) {
+        syncing.withLock { read() }
+        // Last, with the screen up to date: the routing service can be slow.
+        if (miles && mutable.value.run { online && !removed }) readMiles(known.trips)
+    }
+
+    private suspend fun read() {
+        try {
+            var stopped: OllieException? = null
+            try {
+                outbox.flush()
+            } catch (e: OllieException) {
+                stopped = e
+            }
+            // Even when sending stopped: one action in trouble must not leave the trip out of date.
+            val self = client.tabletSelf()
+            val may = self.tablet.trip || self.tablet.checkCalls || self.tablet.hours
+            val trips = if (may) client.trips.list(status = listOf("dispatched", "in_transit")).items else emptyList()
+            save(Known(self, trips))
+            // Refused because the server's own geofence had it already: nothing for the driver to do.
+            outbox.refused().filter { trips.have(it.queued.action) || it.code == "trip-state" && trips.over(it.queued.action) }.forEach { outbox.dismiss(it.queued.key) }
+            failures = if (stopped == null) 0 else failures + 1
+            mutable.update { it.copy(online = stopped == null || stopped is OllieApiException, removed = false) }
+        } catch (e: OllieAuthException) {
+            mutable.update { it.copy(online = e.status == 401, removed = e.status == 401) }
+        } catch (e: OllieException) {
+            failures++
+            mutable.update { it.copy(online = e is OllieApiException) }
+        } catch (e: IOException) {
+            // The disk: what is shown stays, and a later turn tries again.
+            failures++
+        }
+        show()
+    }
+
+    // Only worth showing: a server without a routing service, or one that is slow, changes nothing else.
+    private suspend fun readMiles(trips: List<Trip>) {
+        val trip = TripNow.of(trips) ?: return
+        val read = try {
+            val route = withTimeoutOrNull(10_000) { client.trips.route(trip.trip.id, RequestOptions(retry = RetryPolicy.NONE)) } ?: return
+            val leg = route.legs.firstOrNull { it.progress == "current" }
+            val left = route.truck?.milesToNextStop
+            val at = route.truck?.recordedAt?.instant()
+            if (leg == null || left == null || at == null) null else Miles(leg.stopId, left, at)
+        } catch (_: OllieException) {
+            return
+        }
+        mutable.update { it.copy(miles = read) }
+    }
+
+    // One at a time, or a slower one could put back what a later one took away.
+    private suspend fun show() = showing.withLock {
+        val waiting = outbox.waiting()
+        val refused = outbox.refused().firstOrNull()
+        mutable.update { s ->
+            s.copy(
+                self = known.self,
+                trips = waiting.fold(known.trips) { trips, queued -> trips.with(queued.action) },
+                waiting = waiting.size,
+                refused = refused,
+            )
+        }
+    }
+
+    private suspend fun save(next: Known) {
+        known = next
+        withContext(Dispatchers.IO) {
+            try {
+                directory.mkdirs()
+                val temp = File(directory, "last.json.tmp")
+                temp.writeText(OllieJson.encodeToString(Known.serializer(), next))
+                Files.move(temp.toPath(), saved.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: IOException) {
+                // A full disk costs only what shows after a restart without signal.
+            }
+        }
+    }
+}
+
+// The trips as they will be once the server has the action.
+private fun List<Trip>.with(action: Action): List<Trip> = when (action) {
+    is Action.Arrive -> stop(action.tripId, action.stopId) { it.copy(actualArrival = action.at) }
+    is Action.Depart -> stop(action.tripId, action.stopId) { it.copy(actualArrival = it.actualArrival ?: action.at, actualDeparture = action.at) }
+    is Action.CheckCall -> action.call.eta?.let { eta -> stop(action.tripId, action.call.tripStopId) { it.copy(eta = eta) } } ?: this
+    is Action.Trailers -> this
+}
+
+private fun List<Trip>.have(action: Action): Boolean {
+    fun find(tripId: String, stopId: String) = firstOrNull { it.id == tripId }?.stops?.firstOrNull { it.id == stopId }
+    return when (action) {
+        is Action.Arrive -> find(action.tripId, action.stopId)?.actualArrival != null
+        is Action.Depart -> find(action.tripId, action.stopId)?.actualDeparture != null
+        is Action.CheckCall, is Action.Trailers -> false
+    }
+}
+
+// Its trip is done or cancelled: when the truck was where no longer matters to the driver.
+private fun List<Trip>.over(action: Action): Boolean = when (action) {
+    is Action.Arrive -> none { it.id == action.tripId }
+    is Action.Depart -> none { it.id == action.tripId }
+    is Action.CheckCall, is Action.Trailers -> false
+}
+
+private fun List<Trip>.stop(tripId: String, stopId: String?, change: (TripStop) -> TripStop): List<Trip> = map { trip ->
+    if (trip.id != tripId) trip else trip.copy(stops = trip.stops?.map { if (it.id == stopId) change(it) else it })
+}
