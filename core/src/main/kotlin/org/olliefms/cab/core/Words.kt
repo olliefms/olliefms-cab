@@ -74,6 +74,7 @@ fun CabState.told(refused: Refused): String {
         is Action.Depart -> "Departure" to action.stopId
         is Action.CheckCall -> "Check call" to null
         is Action.Trailers -> "Trailer change" to null
+        is Action.Hours -> "Hours" to null
     }
     val at = stopId?.let { id -> trips.firstNotNullOfOrNull { trip -> trip.stops?.firstOrNull { it.id == id } } }
     val why = if (refused.code == "tablet-feature-off") "your company switched this off" else refused.reason ?: refused.code

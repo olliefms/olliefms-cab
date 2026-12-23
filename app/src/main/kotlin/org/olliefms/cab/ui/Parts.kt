@@ -27,6 +27,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -118,5 +126,31 @@ fun Notice(text: String, button: String, onClick: () -> Unit, modifier: Modifier
                 .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 28.dp),
             Alignment.Center,
         ) { Words(button, 26, color = p.back) }
+    }
+}
+
+/** A line to type in, under its label. */
+@Composable
+fun Entry(label: String, value: String, keyboard: KeyboardType, change: (String) -> Unit) {
+    val p = LocalPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Words(label, 24, color = p.dim, weight = FontWeight.Bold)
+        BasicTextField(
+            value, change,
+            Modifier.fillMaxWidth().semantics { contentDescription = label },
+            textStyle = LocalTextStyle.current.copy(fontSize = 34.sp),
+            singleLine = true,
+            cursorBrush = SolidColor(p.go),
+            keyboardOptions = KeyboardOptions(
+                capitalization = if (keyboard == KeyboardType.Uri) KeyboardCapitalization.None else KeyboardCapitalization.Characters,
+                autoCorrectEnabled = false, keyboardType = keyboard, imeAction = ImeAction.Next,
+            ),
+            decorationBox = { field ->
+                Box(
+                    Modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(14.dp)).background(p.card).border(2.dp, p.line, RoundedCornerShape(14.dp)).padding(horizontal = 20.dp),
+                    Alignment.CenterStart,
+                ) { field() }
+            },
+        )
     }
 }

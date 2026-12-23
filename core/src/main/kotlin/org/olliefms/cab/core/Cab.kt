@@ -28,8 +28,10 @@ import org.olliefms.sdk.RequestOptions
 import org.olliefms.sdk.RetryPolicy
 import org.olliefms.sdk.auth.DeviceCredential
 import org.olliefms.sdk.auth.TokenProvider
+import org.olliefms.sdk.models.AvailableTrailer
 import org.olliefms.sdk.models.Trip
 import org.olliefms.sdk.models.TripStop
+import org.olliefms.sdk.models.TripTipsItemsItem
 import org.olliefms.sdk.positions.FilePositionQueue
 import org.olliefms.sdk.positions.PositionReporter
 
@@ -50,12 +52,20 @@ data class CabState(
     /** The oldest action the server would not take and nobody has dismissed. */
     val refused: Refused? = null,
     val miles: Miles? = null,
+    /** On the truck, front to back, with changes not sent yet. */
+    val trailers: List<Trailer> = emptyList(),
+    /** For each seated driver. */
+    val hours: List<HoursLeft> = emptyList(),
+    val tips: List<TripTipsItemsItem> = emptyList(),
 ) {
     val now: TripNow? get() = TripNow.of(trips)
 
     /** "162 mi", or null when it is not known or too old to trust. */
     fun milesTo(stop: TripStop, now: Instant): String? =
         miles?.takeIf { it.stopId == stop.id && Duration.between(it.at, now) < MILES_LAST }?.let { "${it.miles.roundToLong()} mi" }
+
+    /** What drivers say of the stop, hazards first. */
+    fun tipsAt(stop: TripStop, now: Instant): List<Tip> = tips.filter { stop.id in it.stopIds }.flatMap { it.tips }.map { it.shown(now) }
 
     private companion object {
         // A parked truck sends a point every 5 minutes.
@@ -96,11 +106,24 @@ class Cab(
         now,
         // Into what is saved too: with no answer to the reading that follows,
         // the screen must not ask for the same thing again.
-        onSent = { sent -> save(known.copy(trips = known.trips.with(sent.action))) },
+        onSent = { sent -> save(known.with(sent.action)) },
     )
 
     @Serializable
-    private data class Known(val self: TabletSelf = TabletSelf(), val trips: List<Trip> = emptyList())
+    private data class Known(
+        val self: TabletSelf = TabletSelf(),
+        val trips: List<Trip> = emptyList(),
+        val trailers: List<Trailer> = emptyList(),
+        val hours: List<HoursLeft> = emptyList(),
+        val tips: List<TripTipsItemsItem> = emptyList(),
+    )
+
+    private fun Known.with(action: Action): Known = when (action) {
+        is Action.Trailers -> copy(trailers = action.after)
+        is Action.Hours -> copy(hours = hours.filter { it.driverId != action.hours.driverId } +
+            (hours.firstOrNull { it.driverId == action.hours.driverId } ?: HoursLeft(action.hours.driverId.orEmpty(), "")).with(action))
+        else -> copy(trips = trips.with(action))
+    }
 
     /** Shows what was known before the app started. Call once, first. */
     suspend fun load() {
@@ -167,7 +190,14 @@ class Cab(
             val self = client.tabletSelf()
             val may = self.tablet.trip || self.tablet.checkCalls || self.tablet.hours
             val trips = if (may) client.trips.list(status = listOf("dispatched", "in_transit")).items else emptyList()
-            save(Known(self, trips))
+            save(
+                Known(
+                    self, trips,
+                    if (self.tablet.trailers) part(known.trailers) { client.me.equipment().trailers.map(Trailer::of) } else emptyList(),
+                    if (self.tablet.hours) part(known.hours) { client.hos.available().items.map(HoursLeft::of) } else emptyList(),
+                    if (may) part(known.tips) { TripNow.of(trips)?.let { client.trips.tips(it.trip.id).items }.orEmpty() } else emptyList(),
+                ),
+            )
             // Refused because the server's own geofence had it already: nothing for the driver to do.
             outbox.refused().filter { trips.have(it.queued.action) || it.code == "trip-state" && trips.over(it.queued.action) }.forEach { outbox.dismiss(it.queued.key) }
             failures = if (stopped == null) 0 else failures + 1
@@ -182,6 +212,20 @@ class Cab(
             failures++
         }
         show()
+    }
+
+    // One the server cannot give leaves the rest as good as they are.
+    private suspend fun <T> part(old: List<T>, read: suspend () -> List<T>): List<T> = try {
+        read()
+    } catch (_: OllieApiException) {
+        old
+    }
+
+    /** Trailers standing free whose number starts with [unit]; null when the server cannot be asked. */
+    suspend fun findTrailers(unit: String): List<AvailableTrailer>? = try {
+        client.me.availableTrailers(unit.ifBlank { null }, 20, RequestOptions(retry = RetryPolicy.NONE)).items
+    } catch (_: OllieException) {
+        null
     }
 
     // Only worth showing: a server without a routing service, or one that is slow, changes nothing else.
@@ -209,6 +253,9 @@ class Cab(
                 trips = waiting.fold(known.trips) { trips, queued -> trips.with(queued.action) },
                 waiting = waiting.size,
                 refused = refused,
+                trailers = waiting.map { it.action }.filterIsInstance<Action.Trailers>().lastOrNull()?.after ?: known.trailers,
+                hours = known.hours.crew(known.self, waiting),
+                tips = known.tips,
             )
         }
     }
@@ -233,7 +280,7 @@ private fun List<Trip>.with(action: Action): List<Trip> = when (action) {
     is Action.Arrive -> stop(action.tripId, action.stopId) { it.copy(actualArrival = action.at) }
     is Action.Depart -> stop(action.tripId, action.stopId) { it.copy(actualArrival = it.actualArrival ?: action.at, actualDeparture = action.at) }
     is Action.CheckCall -> action.call.eta?.let { eta -> stop(action.tripId, action.call.tripStopId) { it.copy(eta = eta) } } ?: this
-    is Action.Trailers -> this
+    is Action.Trailers, is Action.Hours -> this
 }
 
 private fun List<Trip>.have(action: Action): Boolean {
@@ -241,7 +288,7 @@ private fun List<Trip>.have(action: Action): Boolean {
     return when (action) {
         is Action.Arrive -> find(action.tripId, action.stopId)?.actualArrival != null
         is Action.Depart -> find(action.tripId, action.stopId)?.actualDeparture != null
-        is Action.CheckCall, is Action.Trailers -> false
+        is Action.CheckCall, is Action.Trailers, is Action.Hours -> false
     }
 }
 
@@ -249,7 +296,7 @@ private fun List<Trip>.have(action: Action): Boolean {
 private fun List<Trip>.over(action: Action): Boolean = when (action) {
     is Action.Arrive -> none { it.id == action.tripId }
     is Action.Depart -> none { it.id == action.tripId }
-    is Action.CheckCall, is Action.Trailers -> false
+    is Action.CheckCall, is Action.Trailers, is Action.Hours -> false
 }
 
 private fun List<Trip>.stop(tripId: String, stopId: String?, change: (TripStop) -> TripStop): List<Trip> = map { trip ->

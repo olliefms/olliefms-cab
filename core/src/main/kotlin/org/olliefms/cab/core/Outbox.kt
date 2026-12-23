@@ -25,6 +25,7 @@ import org.olliefms.sdk.RequestOptions
 import org.olliefms.sdk.RetryPolicy
 import org.olliefms.sdk.models.CheckCallCreate
 import org.olliefms.sdk.models.HookTrailers
+import org.olliefms.sdk.models.HosHoursCreate
 import org.olliefms.sdk.models.TripStopPatch
 
 /** A time as the server takes it: whole seconds, in UTC. It refuses fractions in a stop's times. */
@@ -47,7 +48,15 @@ sealed interface Action {
 
     @Serializable
     @SerialName("trailers")
-    data class Trailers(val hook: HookTrailers) : Action
+    data class Trailers(
+        val hook: HookTrailers,
+        /** The same, as the driver knows them. */
+        val after: List<Trailer> = emptyList(),
+    ) : Action
+
+    @Serializable
+    @SerialName("hours")
+    data class Hours(val hours: HosHoursCreate) : Action
 }
 
 @Serializable
@@ -70,7 +79,7 @@ private val Action.trip: String?
         is Action.Arrive -> tripId
         is Action.Depart -> tripId
         is Action.CheckCall -> tripId
-        is Action.Trailers -> null
+        is Action.Trailers, is Action.Hours -> null
     }
 
 /**
@@ -211,6 +220,7 @@ class Outbox(
             is Action.Depart -> api.trips.updateStop(a.tripId, a.stopId, TripStopPatch(actualDeparture = Opt.Value(a.at)), options)
             is Action.CheckCall -> api.checkCalls.create(a.tripId, a.call, options)
             is Action.Trailers -> api.me.hookTrailers(a.hook, options)
+            is Action.Hours -> api.hos.hours.create(a.hours, options)
         }
     }
 

@@ -285,6 +285,8 @@ class MainActivity : ComponentActivity() {
 
                 override fun now(): Instant = app.now()
 
+                override suspend fun findTrailers(unit: String) = cab.findTrailers(unit)
+
                 override fun navigate(stop: TripStop) {
                     show(Intent(Intent.ACTION_VIEW, stop.geo().toUri()))
                 }

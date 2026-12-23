@@ -38,6 +38,13 @@ class CabTest {
                         if (retired) MockResponse().setResponseCode(401)
                         else json("""{"token":"olldv_x","expiresAt":"2099-01-01T00:00:00Z"}""")
                     path == "/v1/me" -> json(self)
+                    path == "/v1/me/equipment" -> json("""{"truck":null,"trailers":[{"id":"x1","unitNumber":"5312","plate":null,"plateState":null,"vin":null,
+                        "inspectionDueOn":null,"registrationExpiresOn":null,"outOfService":false,"outOfServiceReason":null,"type":"dry_van"}]}""")
+                    path == "/v1/me/equipment/trailers" -> MockResponse().setResponseCode(503)
+                    path == "/v1/hos/available" -> json("""{"items":[{"driver":{"id":"d","name":"Dale Harris"},"now":{"driveMinutes":247,"windowMinutes":390,
+                        "cycleMinutes":2130,"breakMinutes":200,"drivableMinutes":200},"unusable":null,"entered":{"id":"h","driverId":"d","asOf":"2026-12-23T17:00:00Z",
+                        "status":"driving","driveMinutes":300,"windowMinutes":450,"cycleMinutes":2190,"breakMinutes":null,"restingSince":null,"recapMinutes":[],
+                        "split":null,"source":"device","notes":null,"createdBy":"p","createdAt":"2026-12-23T17:00:00Z"}}],"nextCursor":null}""")
                     path == "/v1/trips" && tripsDown -> MockResponse().setResponseCode(500)
                     path == "/v1/trips" -> json("""{"items":${OllieJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(Trip.serializer()), trips)},"nextCursor":null}""")
                     refusing && path.startsWith("/v1/trips/t/stops/") -> MockResponse().setResponseCode(409)
@@ -119,6 +126,28 @@ class CabTest {
         trips = listOf(trip("t", "in_transit", stop("a", 1), stop("b", 2).copy(actualArrival = time.toString())))
         again.sync()
         assertNull(again.state.value.refused)
+    }
+
+    @Test
+    fun `trailers and hours show what the driver changed before it is sent`() = runBlocking {
+        self = """{"id":"p","kind":"device","roster":[{"driverProfileId":"d","name":"Dale Harris"},{"driverProfileId":"e","name":"Ana Ruiz"}]}"""
+        val cab = cab()
+        cab.sync()
+        assertEquals(listOf("5312"), cab.state.value.trailers.map { it.unit })
+        assertEquals(listOf<Long?>(247, null), cab.state.value.hours.map { it.drive })
+
+        cab.act(drop(cab.state.value.trailers, cab.state.value.trailers.single(), cab.state.value.now))
+        cab.act(hook(cab.state.value.trailers, Trailer.numbered("88")))
+        cab.act(enterHours("e", "on_duty", 600, 700, 3_000, time))
+        val again = cab()
+        again.load()
+        assertEquals(listOf("88"), again.state.value.trailers.map { it.unit })
+        assertEquals(listOf<Long?>(247, 600), again.state.value.hours.map { it.drive })
+    }
+
+    @Test
+    fun `minutes left move in fives within the rule`() {
+        assertEquals(listOf(250L, 240L, 660L, 0L), listOf(moveMinutes(247, 5, 660), moveMinutes(247, -5, 660), moveMinutes(640, 60, 660), moveMinutes(20, -60, 660)))
     }
 
     @Test

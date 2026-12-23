@@ -1,14 +1,17 @@
 package org.olliefms.cab
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.time.Instant
@@ -20,9 +23,11 @@ import org.junit.runner.RunWith
 import org.olliefms.cab.core.Action
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.CallStatus
+import org.olliefms.cab.core.HoursLeft
 import org.olliefms.cab.core.Miles
 import org.olliefms.cab.core.TabletChoices
 import org.olliefms.cab.core.TabletSelf
+import org.olliefms.cab.core.Trailer
 import org.olliefms.cab.core.TripNow
 import org.olliefms.cab.ui.CabTheme
 import org.olliefms.cab.ui.Doing
@@ -32,11 +37,15 @@ import org.olliefms.cab.ui.Notice
 import org.olliefms.cab.ui.PairScreen
 import org.olliefms.cab.ui.SetupScreen
 import org.olliefms.cab.ui.StoppedScreen
+import org.olliefms.sdk.models.AvailableTrailer
+import org.olliefms.sdk.models.FacilityTip
+import org.olliefms.sdk.models.HookTrailers
 import org.olliefms.sdk.models.Trip
 import org.olliefms.sdk.models.TripStop
 import org.olliefms.sdk.models.TripStopFacility
 import org.olliefms.sdk.models.TripStopFacilityAddress
 import org.olliefms.sdk.models.TripStopFacilityContactsItem
+import org.olliefms.sdk.models.TripTipsItemsItem
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -54,11 +63,16 @@ class ScreensTest {
 
     private val now = Instant.parse("2026-12-23T20:41:00Z")
     private val did = mutableListOf<Any?>()
+    private var offline = false
     private val doing = object : Doing {
         override fun act(action: Action, said: String) { did += action }
         override fun checkCall(now: TripNow, status: CallStatus, reason: String?, eta: Instant?) { did.add(listOf(status, reason, eta)) }
         override fun navigate(stop: TripStop) { did += stop.id }
         override fun now(): Instant = this@ScreensTest.now
+        override suspend fun findTrailers(unit: String) = if (offline) null else listOf(
+            AvailableTrailer("a1", "5340", "dry_van", "company", null, null, null, null, "f3"),
+            AvailableTrailer("a2", "5298", "reefer", "carrier", "Landstar", null, null, null, "f2"),
+        ).filter { it.unitNumber.startsWith(unit) }
     }
 
     private fun stop(id: String, position: Long, type: String, name: String, city: String, state: String, due: String, eta: String? = null, arrived: String? = null, left: String? = null, notes: String? = null) = TripStop(
@@ -91,6 +105,15 @@ class ScreensTest {
         ),
         miles = Miles("2", 161.6, now),
     )
+
+    private fun tip(topic: String, answer: String?, text: String?, status: String) = FacilityTip(
+        id = topic, facilityId = "f2", topic = topic, answer = answer, text = text, place = null, photoIds = emptyList(), source = "driver",
+        mine = false, canChange = false, myVote = null, status = status, doubts = emptyList(), confirmations = 1, reports = 0,
+        lastConfirmedAt = "2026-12-20T12:00:00Z", checkedAt = null, createdAt = "2026-12-20T12:00:00Z",
+    )
+
+    private val hooked = listOf(Trailer.numbered("5312").copy(type = "dry_van"))
+    private val crew = listOf(HoursLeft("d", "Dale Harris", 247, 390, 2_130, "driving", "2026-12-23T18:05:00Z"), HoursLeft("e", "Ana Ruiz"))
 
     private fun show(day: Boolean = false, content: @Composable () -> Unit) = compose.setContent { CabTheme(day, content) }
     private fun picture(name: String) = compose.onRoot().captureRoboImage("build/screens/$name.png")
@@ -167,11 +190,84 @@ class ScreensTest {
         assertEquals(listOf(CallStatus.DELAYED, "shipper_receiver", Instant.parse("2026-12-23T23:20:00Z")), did.single())
     }
 
+    private fun tips(name: String) {
+        val told = listOf(TripTipsItemsItem("f2", "Halden Paper", listOf("2"), listOf(tip("hazard", null, "Low wire over the east gate", "disputed"), tip("backing", "tight", "Use the far gate", "current"))))
+        show { StoppedScreen(state().copy(tips = told), now, doing) }
+        compose.onNodeWithText("Hazard: Low wire over the east gate").assertExists()
+        compose.onNodeWithText("Disputed, confirmed 3 days ago").assertExists()
+        picture(name)
+    }
+
+    @Test
+    fun `hazards and tips at the stop`() = tips("tips")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `hazards and tips beside a GPS app`() = tips("tips-split")
+
+    private fun trailers(name: String) {
+        val s = mutableStateOf(state(arrived = true).copy(trailers = hooked))
+        show { StoppedScreen(s.value, now, doing) }
+        press("Trailer")
+        picture("$name-hooked")
+        press("Drop")
+        assertEquals(HookTrailers(emptyList(), "f2"), (did.single() as Action.Trailers).hook)
+        s.value = s.value.copy(trailers = emptyList())
+        compose.waitUntil { compose.onAllNodesWithText("5298").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Reefer, Landstar, here").assertExists()
+        picture("$name-free")
+        compose.onAllNodesWithText("Hook")[0].performClick()
+        assertEquals("5298", (did.last() as Action.Trailers).after.single().unit)
+        compose.onNodeWithContentDescription("Trailer number").performTextInput("77")
+        compose.waitUntil { compose.onAllNodesWithText("New trailer 77").fetchSemanticsNodes().isNotEmpty() }
+        picture("$name-new")
+        compose.onNodeWithText("Hook 77").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `dropping and hooking a trailer`() = trailers("trailer")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `dropping and hooking beside a GPS app`() = trailers("trailer-split")
+
+    @Test
+    fun `a trailer can be hooked by number without signal`() {
+        offline = true
+        show { StoppedScreen(state(), now, doing) }
+        press("Trailer")
+        compose.onNodeWithContentDescription("Trailer number").performTextInput("88")
+        compose.waitUntil { compose.onAllNodesWithText("Hook 88").fetchSemanticsNodes().isNotEmpty() }
+        press("Hook 88")
+        assertEquals("88", (did.single() as Action.Trailers).after.single().unit)
+    }
+
+    private fun hours(name: String) {
+        show { StoppedScreen(state().copy(hours = crew), now, doing) }
+        press("Hours")
+        compose.onNodeWithText("4:07").assertExists()
+        compose.onAllNodesWithText("+5 min")[0].performClick()
+        compose.onNodeWithText("4:10").assertExists()
+        picture(name)
+        press("Save")
+        val sent = (did.single() as Action.Hours).hours
+        assertEquals(listOf("d", "driving", 250L, 390L, 2_130L), listOf(sent.driverId, sent.status, sent.driveMinutes, sent.windowMinutes, sent.cycleMinutes))
+        press("Ana Ruiz")
+        compose.onNodeWithText("11:00").assertExists()
+    }
+
+    @Test
+    fun `entering hours`() = hours("hours")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `entering hours beside a GPS app`() = hours("hours-split")
+
     @Test
     @Config(qualifiers = SPLIT)
     fun `a check call beside a GPS app`() {
         show { StoppedScreen(state(), now, doing) }
-        press("Check call")
+        press("Call")
         press("Delayed")
         picture("call-split")
         press("Facility")
@@ -193,24 +289,24 @@ class ScreensTest {
 
     private fun tall(label: String) = assertTrue(compose.onNodeWithText(label).fetchSemanticsNode().size.height.toString(), compose.onNodeWithText(label).fetchSemanticsNode().size.height >= 50)
 
-    private fun crowded(name: String) {
+    private fun crowded(name: String, call: String) {
         show { StoppedScreen(full(true), now, doing) { Notice("Arrival at West Memphis, AR not taken: stops must be done in order", "OK", {}) } }
         tall("Depart")
         picture("$name-crowded")
         repeat(6) { compose.onAllNodesWithText("More").fetchSemanticsNodes().firstOrNull()?.let { press("More") } }
         compose.onNodeWithText("Back up").assertExists()
-        press("Check call")
+        press(call)
         press("Delayed")
         tall("Send")
         picture("$name-crowded-call")
     }
 
     @Test
-    fun `everything long at once`() = crowded("wide")
+    fun `everything long at once`() = crowded("wide", "Check call")
 
     @Test
     @Config(qualifiers = "w420dp-h640dp-mdpi")
-    fun `everything long at once beside a GPS app`() = crowded("split")
+    fun `everything long at once beside a GPS app`() = crowded("split", "Call")
 
     @Test
     fun `two quick taps press once`() {
