@@ -34,9 +34,12 @@ fun margin(lateBy: Long?): Triple<String, String, Color>? {
     }
 }
 
-/** The screen while the truck moves: the next stop, to be read at a glance. Nothing here can be pressed. */
+/**
+ * The screen while the truck moves: the next stop, to be read at a glance. Nothing here can be pressed,
+ * except [parked], given when the GPS has been lost for so long that the truck may be parked.
+ */
 @Composable
-fun DrivingScreen(state: CabState, now: Instant) {
+fun DrivingScreen(state: CabState, now: Instant, parked: (() -> Unit)? = null) {
     val trip = state.now
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
@@ -48,12 +51,13 @@ fun DrivingScreen(state: CabState, now: Instant) {
     ) {
         if (stop == null) {
             Words(if (trip == null) "No trip" else "Last stop", if (narrow) 56 else 96)
+            Parked(parked)
             return@Column
         }
         val miles = state.milesTo(stop, now)
         Column {
             Words(stop.kind, if (narrow) 26 else 30, color = p.dim, weight = FontWeight.Bold)
-            Words(stop.place.ifBlank { stop.name }, if (narrow) 48 else 84, lines = 2)
+            Words(stop.place.ifBlank { stop.name }, if (narrow) 48 else 84, lines = if (parked == null) 2 else 1)
             if (stop.place.isNotBlank()) Words(stop.name, if (narrow) 28 else 38, weight = FontWeight.SemiBold)
             if (narrow && miles != null) Words(miles, 48, Modifier.padding(top = 10.dp))
         }
@@ -61,12 +65,12 @@ fun DrivingScreen(state: CabState, now: Instant) {
         val appointment = stop.appointment(now)
         val margin = margin(stop.etaAt()?.let(stop::lateBy))
         if (narrow) {
-            if (eta != null) Fact("Arrive", eta, 76, lines = 2)
-            if (margin != null) Fact(margin.first, margin.second, 60, color = margin.third)
+            if (eta != null) Fact("Arrive", eta, if (parked == null) 76 else 56, lines = 2)
+            if (margin != null) Fact(margin.first, margin.second, if (parked == null) 60 else 46, color = margin.third)
             if (appointment != null) Fact("Appointment", appointment, if (eta == null) 64 else 46, lines = 2)
         } else {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
-                if (eta != null) Fact("Arrive", eta, 170, Modifier.weight(1f, fill = false))
+                if (eta != null) Fact("Arrive", eta, if (parked == null) 170 else 96, Modifier.weight(1f, fill = false))
                 if (miles != null) Words(miles, if (eta == null) 110 else 72, Modifier.padding(bottom = 22.dp))
             }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -74,5 +78,11 @@ fun DrivingScreen(state: CabState, now: Instant) {
                 if (margin != null) Fact(margin.first, margin.second, 72, color = margin.third)
             }
         }
+        Parked(parked)
     }
+}
+
+@Composable
+private fun Parked(parked: (() -> Unit)?) {
+    if (parked != null) Press("Parked", parked, Modifier.fillMaxWidth(), 104.dp, 36)
 }

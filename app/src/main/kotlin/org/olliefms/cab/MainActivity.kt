@@ -168,7 +168,7 @@ class MainActivity : ComponentActivity() {
         val pairing by app.cab.collectAsStateWithLifecycle()
         when (val now = pairing) {
             Pairing.Loading -> Unit
-            Pairing.Stuck -> Words("Cannot read this tablet's pairing yet. If this stays, restart the tablet.", 40, Modifier.padding(40.dp), lines = 6)
+            Pairing.Stuck -> Stuck()
             Pairing.None -> Pairs()
             is Pairing.Done -> {
                 val state by now.cab.state.collectAsStateWithLifecycle()
@@ -182,6 +182,18 @@ class MainActivity : ComponentActivity() {
                     else -> Main(now.cab, state, truck)
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun Stuck() {
+        val long by produceState(false) {
+            delay(60_000)
+            value = true
+        }
+        Column(Modifier.fillMaxSize().padding(40.dp), Arrangement.spacedBy(24.dp)) {
+            Words("Cannot read this tablet's pairing yet", 40, lines = 4)
+            if (long) Press("Pair again", app::pairAgain, Modifier.fillMaxWidth(), 104.dp, 36)
         }
     }
 
@@ -201,9 +213,10 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         busy = false
                         problem = e?.let(::said)
-                        // Nothing answered: the same code may still do.
-                        if (e is OllieException && e !is OllieApiException) lifecycleScope.launch {
-                            delay(5_000)
+                        // Unless the server knows the code to be bad, it may still do.
+                        val answer = e as? OllieApiException
+                        if (e is OllieException && answer?.status !in setOf(401, 404)) lifecycleScope.launch {
+                            delay(answer?.retryAfterMillis ?: if (answer == null) 5_000 else 30_000)
                             tried = null
                         }
                     }
@@ -281,18 +294,18 @@ class MainActivity : ComponentActivity() {
             if (!LocalNarrow.current) Bar(state, truck, now)
             else if (!truck.located || truck.paused || !state.online) Words(standing(state, truck).first, 22, Modifier.padding(26.dp, 12.dp, 26.dp, 0.dp), standing(state, truck).second, FontWeight.Bold)
             if (truck.driving) {
-                Box(Modifier.weight(1f)) { DrivingScreen(state, now) }
-                if (truck.lost) Press("Parked", app::parked, Modifier.fillMaxWidth().padding(26.dp, 0.dp, 26.dp, 22.dp), 104.dp, 36)
+                DrivingScreen(state, now, if (truck.lost) app::parked else null)
             }
             else StoppedScreen(state, now, doing) {
                 val refused = state.refused
                 val last = done
                 when {
-                    refused != null -> Notice(state.told(refused), "OK", { lifecycleScope.launch { cab.dismiss(refused) } })
                     last != null -> Notice(last.second, if (last.first == null) "OK" else "Undo", {
                         done = null
                         last.first?.let { key -> lifecycleScope.launch { if (!cab.undo(key)) done = null to "Already sent" } }
                     })
+                    // After what was just done, which is gone in seconds.
+                    refused != null -> Notice(state.told(refused), "OK", { lifecycleScope.launch { cab.dismiss(refused) } })
                 }
             }
         }

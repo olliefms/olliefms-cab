@@ -1,6 +1,7 @@
 package org.olliefms.cab
 
 import android.app.Application
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.edit
@@ -10,6 +11,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.security.ProviderException
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -67,11 +69,19 @@ class CabApp : Application() {
     /** Set by [CabService], and by [parked]. */
     val truck by lazy { MutableStateFlow(Truck(driving = gate.driving, lost = gate.driving)) }
 
-    /** How far this tablet's clock is behind the GPS. */
-    @Volatile var clockBehind: Duration = Duration.ZERO
+    // The satellites' time when this tablet had been running for so many milliseconds.
+    @Volatile private var satellites: Pair<Long, Long>? = null
 
-    /** The time, right even where the tablet's clock is not. */
-    fun now(): Instant = Instant.now() + clockBehind
+    fun satelliteTime(millis: Long, running: Long) {
+        satellites = millis to running
+    }
+
+    /** The time: the tablet's own, unless the satellites say that is more than a minute off. */
+    fun now(): Instant {
+        val own = Instant.now()
+        val told = satellites?.let { (time, running) -> Instant.ofEpochMilli(time + SystemClock.elapsedRealtime() - running) }
+        return if (told != null && Duration.between(own, told).abs() > CLOCK_OFF) told else own
+    }
 
     /** Keeps whether the truck is driven, for a restart. */
     fun driven(driving: Boolean) {
@@ -117,6 +127,10 @@ class CabApp : Application() {
                     Log.w("Cab", "The saved pairing cannot be read yet", e)
                 } catch (e: IOException) {
                     Log.w("Cab", "The saved pairing cannot be read yet", e)
+                } catch (e: ProviderException) {
+                    Log.w("Cab", "The Keystore does not answer yet", e)
+                } catch (e: IllegalStateException) {
+                    Log.w("Cab", "The Keystore does not answer yet", e)
                 }
                 pairing.compareAndSet(Pairing.Loading, Pairing.Stuck)
                 delay(wait)
@@ -137,6 +151,11 @@ class CabApp : Application() {
         CabService.start(this)
     }
 
+    /** Gives up on a pairing that cannot be read. It stays saved until a new one takes its place. */
+    fun pairAgain() {
+        pairing.compareAndSet(Pairing.Stuck, Pairing.None)
+    }
+
     @VisibleForTesting
     internal fun use(cab: Cab) {
         pairing.value = Pairing.Done(cab)
@@ -149,6 +168,7 @@ class CabApp : Application() {
 
     private companion object {
         const val DRIVING = "driving"
+        val CLOCK_OFF: Duration = Duration.ofMinutes(1)
         val DEVICE_ID = Regex("[A-Za-z0-9-]{1,64}")
     }
 }

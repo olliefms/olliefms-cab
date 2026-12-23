@@ -7,8 +7,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Whether the truck is being driven, which locks the screen to the next stop.
  *
- * It locks on the first fix at [START_MPH] and unlocks only after [UNLOCK_AFTER]
- * slower than [STOP_MPH], so stop-and-go traffic keeps it locked. Times are the
+ * It locks on the first fix at [START_MPH] and unlocks only on fixes [UNLOCK_AFTER]
+ * apart, all slower than [STOP_MPH], so stop-and-go traffic keeps it locked. Times are the
  * device's own running clock, never the wall clock, which can jump.
  *
  * Losing the GPS never unlocks it, or turning location off would. After
@@ -32,16 +32,17 @@ class MotionGate(driving: Boolean = false) {
                 slowSince = null
             }
             speedMph >= STOP_MPH -> slowSince = null
-            slowSince == null -> slowSince = at
+            else -> {
+                val since = slowSince ?: at.also { slowSince = it }
+                if (at - since >= UNLOCK_AFTER) driving = false
+            }
         }
-        return tick(at)
+        return driving
     }
 
     /** Call now and then between fixes. */
     fun tick(at: Duration): Boolean {
-        val slow = slowSince
         if (lastFix == null) lastFix = at
-        if (slow != null && at - slow >= UNLOCK_AFTER) driving = false
         return driving
     }
 

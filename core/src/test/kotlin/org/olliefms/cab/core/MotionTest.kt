@@ -15,8 +15,8 @@ class MotionTest {
         assertFalse(gate.fix(4.9, 0.seconds))
         assertTrue(gate.fix(5.0, 1.seconds))
         assertTrue(gate.fix(0.0, 10.seconds))
-        assertTrue(gate.tick(39.seconds))
-        assertFalse(gate.tick(40.seconds))
+        assertTrue(gate.fix(0.0, 39.seconds))
+        assertFalse(gate.fix(0.0, 40.seconds))
     }
 
     @Test
@@ -26,14 +26,16 @@ class MotionTest {
         gate.fix(0.0, 10.seconds)
         gate.fix(4.0, 35.seconds)
         gate.fix(0.0, 36.seconds)
-        assertTrue(gate.tick(60.seconds))
-        assertFalse(gate.tick(66.seconds))
+        assertTrue(gate.fix(0.0, 60.seconds))
+        assertFalse(gate.fix(0.0, 66.seconds))
     }
 
     @Test
     fun `losing the GPS keeps it locked until the driver says parked`() {
         val gate = MotionGate()
         gate.fix(60.0, 0.seconds)
+        // One slow fix, as on entering a tunnel, is not a stop.
+        gate.fix(0.0, 0.seconds)
         assertTrue(gate.fix(null, 2.minutes) && !gate.lost(2.minutes))
         assertTrue(gate.tick(5.minutes) && gate.lost(5.minutes))
         gate.park()
@@ -46,7 +48,7 @@ class MotionTest {
         val gate = MotionGate(driving = true)
         assertTrue(gate.tick(100.seconds) && !gate.lost(100.seconds))
         gate.fix(0.0, 110.seconds)
-        assertFalse(gate.tick(140.seconds))
+        assertFalse(gate.fix(0.0, 140.seconds))
     }
 
     @Test

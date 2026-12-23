@@ -24,6 +24,7 @@ class CabTest {
     private var retired = false
     private var tripsDown = false
     private var refusing = false
+    private var refusal = "stop-order"
     private var route: String? = null
     private var self = """{"id":"p","kind":"device","truck":{"id":"tr","unitNumber":"1208"},
         "roster":[{"driverProfileId":"d","name":"Dale Harris"}],"tablet":{"hours":false,"locationOffCharger":"paused"}}"""
@@ -40,7 +41,7 @@ class CabTest {
                     path == "/v1/trips" && tripsDown -> MockResponse().setResponseCode(500)
                     path == "/v1/trips" -> json("""{"items":${OllieJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(Trip.serializer()), trips)},"nextCursor":null}""")
                     refusing && path.startsWith("/v1/trips/t/stops/") -> MockResponse().setResponseCode(409)
-                        .setHeader("Content-Type", "application/problem+json").setBody("""{"type":"https://olliefms.org/problems/stop-order","title":"Stops out of order","status":409}""")
+                        .setHeader("Content-Type", "application/problem+json").setBody("""{"type":"https://olliefms.org/problems/$refusal","title":"Stops out of order","status":409}""")
                     path == "/v1/trips/t/route" -> route?.let(::json) ?: MockResponse().setResponseCode(500)
                     path.startsWith("/v1/trips/t/stops/") -> json(OllieJson.encodeToString(Trip.serializer(), trips[0]))
                     else -> MockResponse().setResponseCode(404)
@@ -118,6 +119,20 @@ class CabTest {
         trips = listOf(trip("t", "in_transit", stop("a", 1), stop("b", 2).copy(actualArrival = time.toString())))
         again.sync()
         assertNull(again.state.value.refused)
+    }
+
+    @Test
+    fun `a refusal about a trip that is over is not shown`() = runBlocking {
+        val cab = cab()
+        cab.sync()
+        refusing = true
+        refusal = "trip-state"
+        cab.act(Action.Depart("t", "b", time.toString()))
+        trips = emptyList()
+        time = time.plusSeconds(8)
+        cab.sync()
+        assertNull(cab.state.value.refused)
+        assertEquals(0, cab.state.value.waiting)
     }
 
     @Test

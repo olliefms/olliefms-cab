@@ -14,7 +14,7 @@ the person or entity that runs them, who must have signed.
 
 ## Building it
 
-With a JDK 17 or newer and the Android SDK (`ANDROID_HOME`):
+With a JDK 21 or newer and the Android SDK (`ANDROID_HOME`):
 
 ```sh
 scripts/get-sdk.sh        # fetches the OllieFMS Kotlin SDK, at the commit in sdk-version

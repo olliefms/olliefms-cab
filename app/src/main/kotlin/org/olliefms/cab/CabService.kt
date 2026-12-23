@@ -32,7 +32,6 @@ import androidx.core.location.LocationManagerCompat
 import androidx.core.location.LocationRequestCompat
 import java.io.IOException
 import java.time.Instant
-import kotlin.math.abs
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
@@ -192,9 +191,8 @@ class CabService : Service() {
         val at = fix.elapsedRealtimeNanos.nanoseconds
         val driving = gate.fix(if (fix.hasSpeed()) fix.speed * MPH else null, at)
         lastFix = at
-        // The satellites' time, less how long ago the fix was taken. A second or two is only the fix's own delay.
-        val behind = fix.time + (running() - at).inWholeMilliseconds - System.currentTimeMillis()
-        app.clockBehind = java.time.Duration.ofMillis(if (abs(behind) > CLOCK_OFF) behind else 0)
+        // A fix from phone masts or Wi-Fi has neither, and carries the tablet's own clock.
+        if (fix.hasSpeed() && fix.hasAltitude()) app.satelliteTime(fix.time, at.inWholeMilliseconds)
         app.truck.update { it.copy(lat = fix.latitude, lng = fix.longitude) }
         refresh()
 
@@ -290,7 +288,6 @@ class CabService : Service() {
         private const val NOTE = 1
         private const val MPH = 2.2369363
         private const val ROUGH_METERS = 500f
-        private const val CLOCK_OFF = 60_000L
 
         fun allowed(context: Context): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED

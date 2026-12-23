@@ -113,6 +113,20 @@ class ScreensTest {
         picture("driving-split")
     }
 
+    private fun lost(name: String) {
+        show { DrivingScreen(state(), now) { did += "parked" } }
+        press("Parked")
+        assertEquals("parked", did.single())
+        picture(name)
+    }
+
+    @Test
+    fun `driving with the GPS lost`() = lost("driving-lost")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `driving with the GPS lost beside a GPS app`() = lost("driving-lost-split")
+
     @Test
     fun `arriving and leaving`() {
         show(day = true) { StoppedScreen(state(arrived = true), now, doing) { Notice("Arrived 2:41 PM", "Undo", {}) } }

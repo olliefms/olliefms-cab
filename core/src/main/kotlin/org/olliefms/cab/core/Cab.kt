@@ -136,19 +136,26 @@ class Cab(
         while (true) {
             sync(onScreen())
             val state = mutable.value
+            val usual = if (onScreen() || state.waiting > 0) 60_000L else 300_000L
+            val next = outbox.nextIn()
             val wait = when {
                 state.removed -> 300_000L
-                // Just past the time left for Undo.
-                state.waiting > 0 && state.online -> (9_000L shl failures.coerceAtMost(5)).coerceAtMost(300_000L)
-                onScreen() || state.waiting > 0 -> 60_000L
-                else -> 300_000L
+                next == null || !state.online -> usual
+                // Just past the time left for Undo, or what the server asked for; longer each time something stops it.
+                else -> maxOf(next + 500, if (failures > 0) 9_000L shl failures.coerceAtMost(5) else 0).coerceAtMost(usual)
             }
             withTimeoutOrNull(wait) { wake.receive() }
         }
     }
 
     /** Sends what is due, then reads this tablet and its trips, and with [miles] how far the next stop is. */
-    suspend fun sync(miles: Boolean = false) = syncing.withLock {
+    suspend fun sync(miles: Boolean = false) {
+        syncing.withLock { read() }
+        // Last, with the screen up to date: the routing service can be slow.
+        if (miles && mutable.value.run { online && !removed }) readMiles(known.trips)
+    }
+
+    private suspend fun read() {
         try {
             var stopped: OllieException? = null
             try {
@@ -162,10 +169,9 @@ class Cab(
             val trips = if (may) client.trips.list(status = listOf("dispatched", "in_transit")).items else emptyList()
             save(Known(self, trips))
             // Refused because the server's own geofence had it already: nothing for the driver to do.
-            outbox.refused().filter { trips.have(it.queued.action) }.forEach { outbox.dismiss(it.queued.key) }
+            outbox.refused().filter { trips.have(it.queued.action) || it.code == "trip-state" && trips.over(it.queued.action) }.forEach { outbox.dismiss(it.queued.key) }
             failures = if (stopped == null) 0 else failures + 1
             mutable.update { it.copy(online = stopped == null || stopped is OllieApiException, removed = false) }
-            if (miles) readMiles(trips)
         } catch (e: OllieAuthException) {
             mutable.update { it.copy(online = e.status == 401, removed = e.status == 401) }
         } catch (e: OllieException) {
@@ -182,7 +188,7 @@ class Cab(
     private suspend fun readMiles(trips: List<Trip>) {
         val trip = TripNow.of(trips) ?: return
         val read = try {
-            val route = client.trips.route(trip.trip.id, RequestOptions(retry = RetryPolicy.NONE))
+            val route = withTimeoutOrNull(10_000) { client.trips.route(trip.trip.id, RequestOptions(retry = RetryPolicy.NONE)) } ?: return
             val leg = route.legs.firstOrNull { it.progress == "current" }
             val left = route.truck?.milesToNextStop
             val at = route.truck?.recordedAt?.instant()
@@ -237,6 +243,13 @@ private fun List<Trip>.have(action: Action): Boolean {
         is Action.Depart -> find(action.tripId, action.stopId)?.actualDeparture != null
         is Action.CheckCall, is Action.Trailers -> false
     }
+}
+
+// Its trip is done or cancelled: when the truck was where no longer matters to the driver.
+private fun List<Trip>.over(action: Action): Boolean = when (action) {
+    is Action.Arrive -> none { it.id == action.tripId }
+    is Action.Depart -> none { it.id == action.tripId }
+    is Action.CheckCall, is Action.Trailers -> false
 }
 
 private fun List<Trip>.stop(tripId: String, stopId: String?, change: (TripStop) -> TripStop): List<Trip> = map { trip ->

@@ -9,6 +9,7 @@ import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -56,6 +57,8 @@ data class Queued(
     val action: Action,
     /** Not sent before this, to leave time for Undo. */
     val sendAfter: Long,
+    /** When the server first failed on it with a fault of its own. */
+    val failingSince: Long? = null,
 )
 
 /** An action the server would not take, and what it said. */
@@ -90,7 +93,7 @@ class Outbox(
     private var going: String? = null
 
     // Actions the server could not take just now, by key: how often, and when to ask again.
-    private val held = mutableMapOf<String, Pair<Int, Long>>()
+    private val held = ConcurrentHashMap<String, Pair<Int, Long>>()
 
     /** Keeps the actions, in order, on disk before it returns. */
     suspend fun add(vararg actions: Action): List<Queued> = locked {
@@ -136,13 +139,16 @@ class Outbox(
                     when {
                         // The server took it before, and what it asks of a repeat has changed since.
                         e.code == "idempotency-mismatch" -> onSent(queued)
-                        e.isFinal() || e.status == 500 && e.type != null && old(queued) -> locked {
+                        e.isFinal() || e.isFault() && lasting(queued) -> locked {
                             save(name.substringBefore('.') + REFUSED, JSON.encodeToString(Refused.serializer(), Refused(queued, e.code, e.detail ?: e.title)))
                         }
                         // Not from the server itself, or it no longer knows this tablet: the rest would fare the same.
                         e.type == null || e.status == 401 -> throw e
                         else -> {
                             hold(queued, e)
+                            if (e.isFault() && queued.failingSince == null) {
+                                locked { save(name, JSON.encodeToString(Queued.serializer(), queued.copy(failingSince = now().toEpochMilli()))) }
+                            }
                             trouble = trouble ?: e
                             continue
                         }
@@ -164,7 +170,9 @@ class Outbox(
     }
 
     // A fault in the server that a day has not mended is not going to be.
-    private fun old(queued: Queued) = now().toEpochMilli() - queued.sendAfter > 86_400_000
+    private fun lasting(queued: Queued) = queued.failingSince?.let { now().toEpochMilli() - it > 86_400_000 } == true
+
+    private fun OllieApiException.isFault() = status == 500 && type != null
 
     // The oldest action whose time has come and that no earlier one of its trip holds up, marked as going.
     private fun due(): Pair<String, Queued>? {
@@ -176,10 +184,7 @@ class Outbox(
                 File(directory, name).renameTo(File(directory, "$name.bad"))
                 continue
             }
-            // A clock set back must not hold an action for hours.
-            val undo = queued.sendAfter - now().toEpochMilli() in 1..undoMillis
-            val hold = held[queued.key]?.let { it.second - now().toEpochMilli() in 1..MAX_HOLD_MILLIS } == true
-            if (undo || hold || queued.action.trip in behind) {
+            if (wait(queued) > 0 || queued.action.trip in behind) {
                 behind += queued.action.trip
                 continue
             }
@@ -188,6 +193,16 @@ class Outbox(
         }
         return null
     }
+
+    // Milliseconds until it may go. A clock set back must not hold an action for hours.
+    private fun wait(queued: Queued): Long {
+        val undo = (queued.sendAfter - now().toEpochMilli()).takeIf { it in 1..undoMillis } ?: 0
+        val hold = held[queued.key]?.let { it.second - now().toEpochMilli() }?.takeIf { it in 1..MAX_HOLD_MILLIS } ?: 0
+        return maxOf(undo, hold)
+    }
+
+    /** Milliseconds until there may be something to send; null with nothing waiting. */
+    suspend fun nextIn(): Long? = locked { names().mapNotNull(::read).distinctBy { it.action.trip }.minOfOrNull(::wait) }
 
     private suspend fun send(queued: Queued) {
         val options = RequestOptions(idempotencyKey = queued.key, retry = RetryPolicy.NONE)

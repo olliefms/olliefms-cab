@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -151,30 +152,33 @@ private fun StopPage(trip: TripNow, stop: TripStop, miles: String?, now: Instant
         }
     }
     Column(modifier, Arrangement.spacedBy(16.dp)) {
-        Rest(16.dp) {
-            Column {
-                Words(stop.handling, 24, color = p.dim, weight = FontWeight.Bold)
-                Words(stop.name, if (narrow) 40 else 50, lines = 2)
-                if (stop.street.isNotBlank()) Words(stop.street, 26, weight = FontWeight.SemiBold, lines = 2)
-                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp)) {
-                    Words(stop.town, 26, Modifier.weight(1f), weight = FontWeight.SemiBold)
-                    if (arrived == null && miles != null) Words(miles, 26)
+        // A new stop starts at its top.
+        key(stop.id) {
+            Rest(16.dp) {
+                Column {
+                    Words(stop.handling, 24, color = p.dim, weight = FontWeight.Bold)
+                    Words(stop.name, if (narrow) 40 else 50, lines = 2)
+                    if (stop.street.isNotBlank()) Words(stop.street, 26, weight = FontWeight.SemiBold, lines = 2)
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp)) {
+                        Words(stop.town, 26, Modifier.weight(1f), weight = FontWeight.SemiBold)
+                        if (arrived == null && miles != null) Words(miles, 26)
+                    }
                 }
-            }
-            val eta = stop.etaAt()
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                val each = Modifier.weight(1f)
-                val due = stop.appointment(now) ?: if (stop.unscheduled) "Not set" else null
-                if (due != null) Fact(if (stop.appointmentKind == "fcfs") "FCFS" else "Appointment", due, 36, each, lines = 3)
-                when {
-                    arrived != null -> Fact("Arrived", clock(arrived, stop.timezone, now), 36, each, lines = 2)
-                    eta != null -> Fact("ETA", clock(eta, stop.timezone, now), 36, each, if ((stop.lateBy(eta) ?: 0) > 0) p.warn else p.good, lines = 2)
+                val eta = stop.etaAt()
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    val each = Modifier.weight(1f)
+                    val due = stop.appointment(now) ?: if (stop.unscheduled) "Not set" else null
+                    if (due != null) Fact(if (stop.appointmentKind == "fcfs") "FCFS" else "Appointment", due, 36, each, lines = 3)
+                    when {
+                        arrived != null -> Fact("Arrived", clock(arrived, stop.timezone, now), 36, each, lines = 2)
+                        eta != null -> Fact("ETA", clock(eta, stop.timezone, now), 36, each, if ((stop.lateBy(eta) ?: 0) > 0) p.warn else p.good, lines = 2)
+                    }
                 }
-            }
-            val notes = stop.details()
-            if (notes.isNotEmpty()) {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.card).padding(18.dp, 14.dp)) {
-                    Words(notes.joinToString("\n"), 24, weight = FontWeight.SemiBold, lines = Int.MAX_VALUE)
+                val notes = stop.details()
+                if (notes.isNotEmpty()) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.card).padding(18.dp, 14.dp)) {
+                        Words(notes.joinToString("\n"), 24, weight = FontWeight.SemiBold, lines = Int.MAX_VALUE)
+                    }
                 }
             }
         }

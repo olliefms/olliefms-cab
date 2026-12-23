@@ -139,6 +139,8 @@ class OutboxTest {
         box.flush()
         assertEquals(4, server.requestCount)
 
+        assertEquals(10_000, box.nextIn())
+
         // A day of the same fault, and it is set aside for the driver to see.
         time = time.plusSeconds(86_400)
         server.enqueue(problem(500, "internal"))
@@ -146,6 +148,17 @@ class OutboxTest {
         box.flush()
         assertTrue(box.waiting().isEmpty())
         assertEquals(3, box.refused().size)
+    }
+
+    @Test
+    fun `one that waited days for signal is not given up on at the server's first fault`() = runBlocking {
+        val box = outbox()
+        box.add(arrive("a"))
+        time = time.plusSeconds(200_000)
+        server.enqueue(problem(500, "internal"))
+        assertFailsWith<OllieException> { box.flush() }
+        assertEquals(1, outbox().waiting().size)
+        assertTrue(box.refused().isEmpty())
     }
 
     @Test

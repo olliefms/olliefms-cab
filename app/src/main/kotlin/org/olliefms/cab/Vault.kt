@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties
 import android.util.Log
 import java.io.File
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -62,8 +63,16 @@ class Vault(context: Context) {
     private fun saved(): SecretKey? =
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(ALIAS, null) as? SecretKey
 
-    private fun key(): SecretKey =
-        saved() ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+    // To save with. A key that cannot be read is of no use to what is written now.
+    private fun key(): SecretKey {
+        val old = try {
+            saved()
+        } catch (e: UnrecoverableKeyException) {
+            Log.w("Cab", "The old key is lost", e)
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
+            null
+        }
+        return old ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
             init(
                 KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -72,6 +81,7 @@ class Vault(context: Context) {
             )
             generateKey()
         }
+    }
 
     private companion object {
         const val ALIAS = "pairing"
