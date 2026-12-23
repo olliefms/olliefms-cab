@@ -707,6 +707,8 @@ class CabTest {
         val s = cab.state.value
         assertEquals("1.4 mi left", s.copy(miles = Miles("a", 1.41, time)).milesTo(s.now!!.stops[0], time))
         assertEquals("162 mi left", s.milesTo(s.now!!.stops[0], time.plusSeconds(500)))
+        assertEquals("1,761", s.copy(miles = Miles("a", 1761.2, time)).milesLeft(s.now!!.stops[0], time))
+        assertEquals("1.4", s.copy(miles = Miles("a", 1.41, time)).milesLeft(s.now!!.stops[0], time))
         assertNull(s.milesTo(s.now!!.stops[1], time))
         assertNull(s.milesTo(s.now!!.stops[0], time.plusSeconds(601)))
     }

@@ -6,6 +6,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Duration
 import java.time.Instant
+import java.util.Locale
 import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -84,9 +85,14 @@ data class CabState(
     internal val answered: Boolean get() = online && !removed && shut == null
 
     /** "162 mi left", or "1.4 mi left" when close; null when it is not known or too old to trust. */
-    fun milesTo(stop: TripStop, now: Instant): String? =
+    fun milesTo(stop: TripStop, now: Instant): String? = left(stop, now)?.let { "$it mi left" }
+
+    /** The same by itself: "1,761", or "1.4" when close. */
+    fun milesLeft(stop: TripStop, now: Instant): String? = left(stop, now)?.let { if (it is Long) "%,d".format(Locale.US, it) else "$it" }
+
+    private fun left(stop: TripStop, now: Instant): Number? =
         miles?.takeIf { it.stopId == stop.id && Duration.between(it.at, now) < MILES_LAST }
-            ?.let { "${if (it.miles < 9.95) (it.miles * 10).roundToLong() / 10.0 else it.miles.roundToLong()} mi left" }
+            ?.let { if (it.miles < 9.95) (it.miles * 10).roundToLong() / 10.0 else it.miles.roundToLong() }
 
     /** What drivers say of the stop, hazards first. */
     fun tipsAt(stop: TripStop, now: Instant): List<Tip> = tips.filter { stop.id in it.stopIds }.flatMap { it.tips }.map { it.shown(now) }

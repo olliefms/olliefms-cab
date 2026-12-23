@@ -34,6 +34,11 @@
         android:theme="@style/Cab"
         android:usesCleartextTraffic="false">
 
+        <!-- What a company's device manager may set. -->
+        <meta-data
+            android:name="android.content.APP_RESTRICTIONS"
+            android:resource="@xml/managed" />
+
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|density|uiMode"

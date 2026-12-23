@@ -2,6 +2,7 @@ package org.olliefms.cab
 
 import android.Manifest
 import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.location.Location
@@ -105,6 +106,57 @@ class CabServiceTest {
         shadowOf(app).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
         Restart().onReceive(app as Context, Intent(Intent.ACTION_BOOT_COMPLETED))
         assertEquals(null, shadowOf(app).nextStartedService)
+    }
+
+    @Test
+    @Config(sdk = [36])
+    fun `started behind other apps without location all the time, it asks to be opened`() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        app.use(cab)
+        val notes = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val service = Robolectric.buildService(CabService::class.java).create().startCommand(0, 1)
+        assertFalse(CabService.sees)
+        assertEquals("Location stopped", notes.getNotification(2).extras.getString(Notification.EXTRA_TITLE))
+        // Opened, it sees, and goes on seeing once another app is in front.
+        app.onScreen.value = true
+        service.startCommand(0, 2)
+        app.onScreen.value = false
+        service.startCommand(0, 3)
+        assertTrue(CabService.sees)
+        assertEquals(null, notes.getNotification(2))
+        service.destroy()
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        val always = Robolectric.buildService(CabService::class.java).create().startCommand(0, 1)
+        assertTrue(CabService.sees)
+        always.destroy()
+        assertFalse(CabService.sees)
+    }
+
+    @Test
+    fun `without precise location it asks to be opened, whatever else is allowed`() {
+        shadowOf(app).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        app.use(cab)
+        val service = Robolectric.buildService(CabService::class.java).create().startCommand(0, 1)
+        assertFalse(CabService.sees)
+        assertNotNull(shadowOf(app.getSystemService(NotificationManager::class.java)).getNotification(2))
+        service.destroy()
+    }
+
+    @Test
+    @Config(sdk = [36])
+    fun `brought back by Android, it asks nothing and the first location settles it`() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        app.use(cab)
+        val notes = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val service = Robolectric.buildService(CabService::class.java).create()
+        service.get().onStartCommand(null, 0, 1)
+        ShadowLooper.runUiThreadTasks()
+        assertEquals(null, notes.getNotification(2))
+        assertFalse(CabService.sees)
+        drive(0.0, 35.0)
+        assertTrue(CabService.sees)
+        service.destroy()
     }
 
     @Test

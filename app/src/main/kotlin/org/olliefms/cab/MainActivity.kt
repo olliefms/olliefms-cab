@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.RestrictionsManager
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
@@ -60,6 +61,7 @@ import org.olliefms.cab.core.checkCall
 import org.olliefms.cab.core.geo
 import org.olliefms.cab.core.shut
 import org.olliefms.cab.core.told
+import org.olliefms.cab.ui.AboutScreen
 import org.olliefms.cab.ui.Bar
 import org.olliefms.cab.ui.CabTheme
 import org.olliefms.cab.ui.Doing
@@ -81,6 +83,9 @@ class MainActivity : ComponentActivity() {
     private val needs = mutableStateOf<List<Need>>(emptyList())
     private val later = mutableStateOf<Set<Need>>(emptySet())
     private val camera = mutableStateOf(false)
+    private val about = mutableStateOf(false)
+    // The server, where the company's device manager says which.
+    private val managed = mutableStateOf("")
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val company by lazy {
@@ -133,6 +138,7 @@ class MainActivity : ComponentActivity() {
     // What Android still has to be asked for, and the service started once it may run.
     private fun look() {
         camera.value = has(Manifest.permission.CAMERA)
+        managed.value = getSystemService(RestrictionsManager::class.java).applicationRestrictions?.getString("server").orEmpty()
         needs.value = listOfNotNull(
             Need.LOCATION.takeUnless { CabService.allowed(this) },
             Need.ALWAYS.takeUnless { has(Manifest.permission.ACCESS_BACKGROUND_LOCATION) },
@@ -177,16 +183,22 @@ class MainActivity : ComponentActivity() {
                 val state by now.cab.state.collectAsStateWithLifecycle()
                 val need = needs.value.firstOrNull { it !in later.value }
                 val truck by app.truck.collectAsStateWithLifecycle()
+                // Left open, it does not hide the stop once the truck gets there, or the truck just paired.
+                LaunchedEffect(truck.driving) { about.value = false }
                 when {
                     // First, so that nothing opens the keyboard on the road.
                     truck.driving -> Main(now.cab, state, truck)
                     state.removed -> Pairs()
+                    about.value -> About()
                     need != null -> SetupScreen(need, { allow(need) }, { later.value += need })
                     else -> Main(now.cab, state, truck)
                 }
             }
         }
     }
+
+    @Composable
+    private fun About() = AboutScreen({ show(Intent(Intent.ACTION_VIEW, it.toUri())) }) { about.value = false }
 
     @Composable
     private fun Stuck() {
@@ -227,7 +239,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        PairScreen(
+        // In here, so that what was tried and what came of it are kept meanwhile.
+        if (about.value) About() else PairScreen(
             busy, problem,
             if (camera.value) { modifier ->
                 Scanner(modifier) { text ->
@@ -241,6 +254,8 @@ class MainActivity : ComponentActivity() {
                 }
             } else null,
             if (packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) ({ ask(arrayOf(Manifest.permission.CAMERA)) }) else null,
+            managed.value,
+            { about.value = true },
             pair,
         )
     }
@@ -318,7 +333,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         Column(Modifier.fillMaxSize()) {
-            Bar(state, truck, now)
+            Bar(state, truck, now, if (truck.driving) null else ({ about.value = true }))
             if (truck.driving) {
                 DrivingScreen(state, now, if (truck.lost) app::parked else null)
             }

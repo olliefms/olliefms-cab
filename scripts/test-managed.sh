@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Puts a virtual tablet under company management, as docs/managed-tablets.md describes, and checks that Cab keeps
+# sending location whatever a driver does to it. Never run it on a tablet in use: it takes over the whole tablet.
+# Needs :app:assembleDebug, :app:assembleDebugAndroidTest and :manager:assembleDebug first.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+CAB=org.olliefms.cab
+MANAGER=$CAB.manager
+APK=app/build/outputs/apk
+[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1 ] || { echo "Only for a virtual tablet"; exit 2; }
+SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+
+say() { echo "== $*"; }
+fail() {
+  echo "FAILED: $*"
+  adb shell dumpsys activity services $CAB | head -60 || true
+  adb shell am broadcast -n $MANAGER/.Gps || true
+  adb shell settings get secure location_mode || true
+  adb shell dumpsys location | head -80 || true
+  adb logcat -d -t 300 -s Cab:V ActivityManager:W AndroidRuntime:E BroadcastQueue:W DevicePolicyManager:V || true
+  exit 1
+}
+# Into a variable first: grep -q stops reading at the first match, which pipefail takes for a failure.
+has() { local text; text=$(adb shell "$1" | tr -d '\r'); grep -q "$2" <<< "$text"; }
+running() { has "dumpsys activity services $CAB/.CabService" "isForeground=true"; }
+granted() { has "dumpsys package $CAB" "android.permission.$1: granted=true"; }
+# CabService.OPEN is 2. Its words are no use here: the channel has them too, and stays.
+asked() { has "dumpsys notification --noredact" "NotificationRecord(.*pkg=$CAB .* id=2 "; }
+# Whether Cab was given a location since the log was last cleared.
+arrives() {
+  for _ in $(seq "$1"); do
+    adb shell am broadcast -n $MANAGER/.Gps >/dev/null
+    has "logcat -d -s Cab:I" "Location arrives" && running && return 0
+    sleep 2
+  done
+  return 1
+}
+screen() {
+  adb shell uiautomator dump /sdcard/screen.xml >/dev/null 2>&1 || true
+  adb shell cat /sdcard/screen.xml | tr -d '\r'
+}
+
+say "Installing on Android API $SDK"
+adb uninstall $CAB >/dev/null 2>&1 || true
+adb uninstall $CAB.test >/dev/null 2>&1 || true
+adb install $APK/debug/app-debug.apk
+adb install $APK/androidTest/debug/app-debug-androidTest.apk
+adb install -t manager/build/outputs/apk/debug/manager-debug.apk
+# Just after it starts, Android 16 now and then takes itself to have accounts, and refuses.
+for n in $(seq 12); do
+  adb shell dpm set-device-owner $MANAGER/.Admin && break
+  [ "$n" -lt 12 ] || { adb shell dumpsys account | head -40; fail "it cannot be managed"; }
+  sleep 5
+done
+adb shell appops set $MANAGER android:mock_location allow
+
+# From Android 11 on, the policy switches location on.
+[ "$SDK" -ge 30 ] || adb shell settings put secure location_mode 3
+
+say "Pairing"
+adb shell am instrument -w -e class "$CAB.RealAndroidTest#pairsKeepsItsSecretReadsItsTripAndSendsWhatTheDriverDoes" \
+  $CAB.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/paired.txt
+grep -q "OK (1 test)" /tmp/paired.txt || fail "could not pair"
+
+if [ "$SDK" -ge 30 ]; then
+  say "Without location all the time, an update asks the driver to open the app"
+  adb shell pm grant $CAB android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+  adb shell pm grant $CAB android.permission.ACCESS_FINE_LOCATION
+  adb shell pm revoke $CAB android.permission.ACCESS_BACKGROUND_LOCATION
+  adb shell input keyevent KEYCODE_HOME
+  adb logcat -c
+  adb install -r $APK/debug/app-debug.apk
+  for _ in $(seq 15); do asked && break; sleep 2; done
+  asked || fail "nobody was asked to open the app"
+  if arrives 10; then fail "location arrived without leave, so this proves nothing"; fi
+  adb logcat -c
+  adb shell am start -W -n $CAB/.MainActivity
+  arrives 30 || fail "location did not start when the app was opened"
+  if asked; then fail "the driver is still asked to open the app"; fi
+fi
+
+say "Applying the company's policy"
+# So that it starts afresh below: the policy ends force stops.
+adb shell am force-stop $CAB
+adb shell am broadcast -n $MANAGER/.Apply | tee /tmp/policy.txt
+grep -q "ACCESS_FINE_LOCATION=true" /tmp/policy.txt || fail "the policy was not applied"
+if grep -q "=false" /tmp/policy.txt; then fail "a policy was not taken"; fi
+for p in ACCESS_FINE_LOCATION ACCESS_BACKGROUND_LOCATION CAMERA; do granted $p || fail "$p was not granted"; done
+
+adb logcat -c
+say "Opening it: only the battery is still asked for"
+adb shell am start -W -n $CAB/.MainActivity
+arrives 30 || fail "location did not start"
+for _ in $(seq 10); do screen > /tmp/screen.xml; grep -q "Run in the background" /tmp/screen.xml && break; sleep 2; done
+grep -q "Run in the background" /tmp/screen.xml || { cat /tmp/screen.xml; fail "expected the battery question"; }
+
+say "Closed for another app"
+adb shell input keyevent KEYCODE_HOME
+sleep 5
+running || fail "location stopped behind another app"
+
+say "Uninstalling"
+adb shell pm uninstall $CAB | tee /tmp/uninstall.txt || true
+adb shell pm path $CAB | grep -q package: || fail "it was uninstalled"
+
+if [ "$SDK" -ge 30 ]; then
+  say "Force stop"
+  before=$(adb shell pidof $CAB | tr -d '\r')
+  adb shell am force-stop $CAB
+  sleep 3
+  [ "$(adb shell pidof $CAB | tr -d '\r')" = "$before" ] || fail "force stop worked"
+  running || fail "location stopped at a force stop"
+fi
+
+say "Updating it, without opening it"
+adb logcat -c
+adb install -r $APK/debug/app-debug.apk
+arrives 30 || fail "location did not start after an update"
+
+say "Restarting the tablet, without opening it"
+adb reboot
+adb wait-for-device
+for _ in $(seq 120); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
+arrives 90 || fail "location did not start after a restart"
+granted ACCESS_BACKGROUND_LOCATION || fail "the permission was lost in a restart"
+
+say "All held"

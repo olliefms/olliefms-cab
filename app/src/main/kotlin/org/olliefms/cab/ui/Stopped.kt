@@ -15,9 +15,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
@@ -43,9 +48,9 @@ import java.time.Instant
 import org.olliefms.cab.core.Action
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.CallStatus
+import org.olliefms.cab.core.PaperPage
 import org.olliefms.cab.core.Standing
 import org.olliefms.cab.core.TabletChoices
-import org.olliefms.cab.core.PaperPage
 import org.olliefms.cab.core.Tip
 import org.olliefms.cab.core.TripNow
 import org.olliefms.cab.core.appointment
@@ -153,7 +158,12 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
     // Any stop can be looked at. The current one shows again when the truck goes on, or when the
     // app was out of sight: a drive behind a GPS app may lie between.
     var picked by remember(current.id) { mutableStateOf(current.id) }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { picked = current.id }
+    val first = (trip.stops.indexOf(current) - 1).coerceAtLeast(0)
+    val list = key(trip.trip.id) { rememberLazyListState(first) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        picked = current.id
+        list.requestScrollToItem(first)
+    }
     // The list moves under the finger: the second tap of two must not pick another stop.
     val once = rememberOnce(400)
     val stop = trip.stops.find { it.id == picked } ?: current
@@ -162,11 +172,24 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
     val p = LocalPalette.current
     Row(Modifier.fillMaxSize(), Arrangement.spacedBy(32.dp)) {
         page(Modifier.weight(3f).fillMaxHeight())
-        Column(Modifier.weight(2f)) {
+        Column(Modifier.weight(2f).fillMaxHeight()) {
+            // Stops not wholly in view, which the list has above and below.
+            val hidden by remember(list, trip.stops.size) {
+                derivedStateOf {
+                    val seen = list.layoutInfo.run { visibleItemsInfo.filter { it.offset >= viewportStartOffset - 1 && it.offset + it.size <= viewportEndOffset + 1 } }
+                    if (seen.isEmpty()) 0 to 0 else seen.first().index to trip.stops.size - 1 - seen.last().index
+                }
+            }
+            // A stop picked by a button, or cut off at an edge, comes into view with the one before it.
+            LaunchedEffect(list, stop.id) {
+                val at = trip.stops.indexOf(stop)
+                if (at < hidden.first || at >= trip.stops.size - hidden.second) list.animateScrollToItem((at - 1).coerceAtLeast(0))
+            }
             Words("Trip ${trip.trip.tripNumber}", 24, Modifier.padding(bottom = 6.dp), p.dim, FontWeight.Bold)
-            // The stop before, this one and those after, as many as fit: picking the last brings up more.
-            val from = (trip.stops.indexOf(stop) - 1).coerceIn(0, (trip.stops.size - SHOWN).coerceAtLeast(0))
-            trip.stops.drop(from).take(SHOWN).forEach { s ->
+            // Both lines keep their place at the ends of the list, so that nothing jumps under the finger.
+            val long = list.canScrollForward || list.canScrollBackward
+            if (long) Words(if (hidden.first > 0) "${hidden.first} more above" else "", 21, Modifier.padding(16.dp, 10.dp), p.dim, FontWeight.Bold)
+            LazyColumn(Modifier.weight(1f, fill = false), list) { items(trip.stops, { it.id }) { s ->
                 val left = s.actualDeparture != null
                 val standing = trip.placeOf(s)
                 Row(
@@ -185,14 +208,11 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
                         Words(listOfNotNull(s.kind, if (left) "left" else s.appointment(now)).joinToString(", "), 21, color = ink, weight = FontWeight.SemiBold, lines = 2)
                     }
                 }
-            }
-            val more = trip.stops.size - from - SHOWN
-            if (more > 0) Words("$more more", 21, Modifier.padding(16.dp, 10.dp), p.dim, FontWeight.Bold)
+            } }
+            if (long) Words(if (hidden.second > 0) "${hidden.second} more below" else "", 21, Modifier.padding(16.dp, 10.dp), p.dim, FontWeight.Bold)
         }
     }
 }
-
-private const val SHOWN = 4
 
 @Composable
 private fun StopPage(state: CabState, trip: TripNow, stop: TripStop, now: Instant, doing: Doing, look: (String) -> Unit, modifier: Modifier) {
@@ -201,7 +221,7 @@ private fun StopPage(state: CabState, trip: TripNow, stop: TripStop, now: Instan
     val arrived = stop.arrivedAt()
     val left = stop.leftAt()
     val eta = state.eta(stop, now, driving = false)
-    val miles = state.milesTo(stop, now)
+    val miles = state.milesLeft(stop, now)?.takeIf { arrived == null }
     val tips = state.tipsAt(stop, now)
     // One button takes the other's place: the second tap of two must not press it.
     val once = rememberOnce()
@@ -217,20 +237,25 @@ private fun StopPage(state: CabState, trip: TripNow, stop: TripStop, now: Instan
                     }
                     Words(stop.name, if (narrow) 40 else 50, lines = 2)
                     if (stop.street.isNotBlank()) Words(stop.street, 26, weight = FontWeight.SemiBold, lines = 2)
-                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp)) {
-                        Words(stop.town, 26, Modifier.weight(1f), weight = FontWeight.SemiBold)
-                        if (arrived == null && miles != null) Words(miles, 26)
-                    }
+                    Words(stop.town, 26, weight = FontWeight.SemiBold)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    val each = Modifier.weight(1f)
+                val appointment: @Composable (Modifier) -> Unit = { each ->
                     val due = stop.appointment(now) ?: if (stop.unscheduled) "Not set" else null
                     if (due != null) Fact(if (stop.appointmentKind == "fcfs") "FCFS" else "Appointment", due, 36, each, lines = 3)
+                }
+                // A narrow pane has no room for three side by side.
+                val apart = narrow && miles != null && eta != null
+                if (apart) appointment(Modifier)
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    val each = Modifier.weight(1f)
+                    if (!apart) appointment(each)
                     when {
                         left != null -> Fact("Left", clock(left, stop.timezone, now), 36, each, lines = 2)
                         arrived != null -> Fact("Arrived", clock(arrived, stop.timezone, now), 36, each, lines = 2)
                         eta != null -> Fact("ETA", clock(eta, stop.timezone, now), 36, each, if ((stop.lateBy(eta) ?: 0) > 0) p.warn else p.good, lines = 2)
                     }
+                    // As wide as it needs, which leaves a day and time on one line.
+                    if (miles != null) Fact("Miles left", miles, 36)
                 }
                 tips.filter { it.hazard }.takeIf { it.isNotEmpty() }?.let { Tips(it, doing, Modifier.border(3.dp, p.warn, RoundedCornerShape(14.dp))) }
                 val notes = stop.details()

@@ -31,13 +31,15 @@ import org.olliefms.cab.core.PairingLink
  *
  * @param camera shows the camera and reads codes; null without leave to use it
  * @param allowCamera asks for that leave; null on a tablet without a camera
+ * @param about opens the About screen
+ * @param known the server's address, when the company's device manager gave it
  */
 @Composable
-fun PairScreen(busy: Boolean, problem: String?, camera: (@Composable (Modifier) -> Unit)?, allowCamera: (() -> Unit)?, pair: (PairingLink) -> Unit) {
+fun PairScreen(busy: Boolean, problem: String?, camera: (@Composable (Modifier) -> Unit)?, allowCamera: (() -> Unit)?, known: String = "", about: () -> Unit = {}, pair: (PairingLink) -> Unit) {
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
     var typing by rememberSaveable { mutableStateOf(false) }
-    var server by rememberSaveable { mutableStateOf("") }
+    var server by rememberSaveable(known) { mutableStateOf(known) }
     var code by rememberSaveable { mutableStateOf("") }
     val byHand = typing || camera == null && allowCamera == null
     val say: @Composable () -> Unit = {
@@ -56,6 +58,7 @@ fun PairScreen(busy: Boolean, problem: String?, camera: (@Composable (Modifier) 
             if (camera == null) Press("Scan code", { allowCamera?.invoke() }, Modifier.fillMaxWidth(), 96.dp, 34, main = true)
             Press("Enter code instead", { typing = true }, Modifier.fillMaxWidth())
         }
+        Press("About", about, Modifier.fillMaxWidth(), 60.dp, 24)
         if (problem != null) Words(problem, 26, color = p.warn, weight = FontWeight.Bold, lines = 3)
     }
     val frame = Modifier.clip(RoundedCornerShape(20.dp)).background(p.card).border(4.dp, p.go, RoundedCornerShape(20.dp))

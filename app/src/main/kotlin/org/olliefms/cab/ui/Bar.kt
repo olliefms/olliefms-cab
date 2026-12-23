@@ -1,6 +1,7 @@
 package org.olliefms.cab.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,6 +14,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
@@ -39,21 +41,23 @@ private fun standing(state: CabState, truck: Truck) = LocalPalette.current.let {
 
 /**
  * The top of every screen: the truck, what it pulls and who is in it, and how location and signal stand.
+ * A tap on it, while parked, opens [about].
  * Beside another app it is one small line, only while parked, and what is wrong goes under it.
  */
 @Composable
-fun Bar(state: CabState, truck: Truck, now: Instant) {
+fun Bar(state: CabState, truck: Truck, now: Instant, about: (() -> Unit)? = null) {
     val p = LocalPalette.current
+    val tap = if (about == null) Modifier else Modifier.clickable(onClickLabel = "About", role = Role.Button, onClick = about)
     val aboard = listOf(state.aboard(), state.aboard(short = true))
     val (text, color) = standing(state, truck)
     if (LocalNarrow.current) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp)) {
+        Column(Modifier.fillMaxWidth().then(tap).padding(horizontal = 26.dp)) {
             if (!truck.driving && aboard.first().isNotEmpty()) Fit(aboard, 18, Modifier.fillMaxWidth().padding(top = 10.dp), lines = 2)
             if (!truck.on || !truck.located || truck.paused || !state.online || state.shut != null) Words(text, 22, Modifier.padding(top = 8.dp), color, FontWeight.Bold)
         }
         return
     }
-    Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 28.dp), Arrangement.spacedBy(28.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(64.dp).then(tap).padding(horizontal = 28.dp), Arrangement.spacedBy(28.dp), Alignment.CenterVertically) {
         state.logo?.let { Logo(it, state.self.brand?.name.orEmpty()) }
         Fit(aboard, 22, Modifier.weight(1f))
         Words(text, 22, color = color, weight = FontWeight.SemiBold)

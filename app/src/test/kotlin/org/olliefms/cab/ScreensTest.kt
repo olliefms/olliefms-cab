@@ -24,6 +24,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -50,6 +53,7 @@ import org.olliefms.cab.core.TabletChoices
 import org.olliefms.cab.core.TabletSelf
 import org.olliefms.cab.core.Trailer
 import org.olliefms.cab.core.TripNow
+import org.olliefms.cab.ui.AboutScreen
 import org.olliefms.cab.ui.Bar
 import org.olliefms.cab.ui.CabTheme
 import org.olliefms.cab.ui.Doing
@@ -696,6 +700,107 @@ class ScreensTest {
         show { PairScreen(false, "Wrong or expired code", null, null) { did += it } }
         compose.onNodeWithText("Pair").assertIsNotEnabled()
         picture("pair-typed")
+    }
+
+    @Test
+    fun `about, with the licenses it comes with`() {
+        show { AboutScreen({ did += it }, { did += "close" }) }
+        picture("about")
+        press("Privacy")
+        press("License")
+        compose.onNodeWithText("GNU AFFERO GENERAL PUBLIC LICENSE", substring = true).assertExists()
+        press("Close")
+        press("Other licenses")
+        compose.onNodeWithText("OkHttp and Okio", substring = true).assertExists()
+        press("Close")
+        press("Close")
+        assertEquals(listOf("https://olliefms.org/privacy/cab", "close"), did)
+    }
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `about beside a GPS app`() {
+        show { AboutScreen({ did += it }, {}) }
+        picture("about-split")
+    }
+
+    // Twelve stops, with the fifth the next.
+    private fun twelve() = state().let { s ->
+        val trip = s.trips.single()
+        val stops = (1..12).map { n ->
+            trip.stops!![if (n < 5) 0 else 2].let { it.copy(id = "s$n", position = n.toLong(), name = "Stop number $n") }
+        }
+        s.copy(trips = listOf(trip.copy(stops = stops)), miles = null)
+    }
+
+    private fun long(name: String) {
+        show { StoppedScreen(twelve(), now, doing) }
+        // In the page and in the list.
+        compose.onAllNodesWithText("Stop number 5").assertCountEquals(2)
+        compose.onNodeWithText("3 more above").assertExists()
+        compose.onNodeWithText("more below", substring = true).assertExists()
+        picture("$name-start")
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { repeat(4) { swipeUp() } }
+        compose.onNodeWithText("Stop number 12").performClick()
+        compose.onNodeWithText("Future stop").assertExists()
+        compose.onAllNodesWithText("more below", substring = true).assertCountEquals(0)
+        picture("$name-end")
+        SystemClock.sleep(1_000)
+        // The way back brings the list along.
+        press("Next stop")
+        compose.onAllNodesWithText("Stop number 5").assertCountEquals(2)
+        compose.onNodeWithText("3 more above").assertExists()
+    }
+
+    @Test
+    fun `a trip of twelve stops scrolls`() = long("long-full")
+
+    @Test
+    @Config(qualifiers = SMALL)
+    fun `a trip of twelve stops scrolls on a small tablet`() = long("long-small")
+
+    // Days ahead, by a window, and far away: the longest these three get.
+    private fun far(window: Boolean = true, eta: Boolean = true, miles: Boolean = true) = state().let { s ->
+        val trip = s.trips.single()
+        s.copy(
+            trips = listOf(trip.copy(stops = trip.stops!!.map {
+                if (it.id != "2") it else it.copy(
+                    appointmentStart = "2026-12-24T09:00:00-06:00", appointmentEnd = if (window) "2026-12-24T11:00:00-06:00" else null, eta = if (eta) "2026-12-26T06:01:00-06:00" else null,
+                )
+            })),
+            miles = if (miles) Miles("2", 1761.0, now) else null,
+        )
+    }
+
+    private fun far(name: String) {
+        val shown = mutableStateOf(far(window = false))
+        show { StoppedScreen(shown.value, now, doing) }
+        compose.onNodeWithText("1,761").assertExists()
+        picture("far-$name")
+        shown.value = far()
+        picture("far-$name-window")
+        shown.value = far(eta = false)
+        picture("far-$name-no-eta")
+        shown.value = far(miles = false)
+        compose.onAllNodesWithText("Miles left").assertCountEquals(0)
+        picture("far-$name-no-miles")
+    }
+
+    @Test
+    fun `far from the next stop`() = far("full")
+
+    @Test
+    @Config(qualifiers = SMALL)
+    fun `far from the next stop on a small tablet`() = far("small")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `far from the next stop beside a GPS app`() = far("split")
+
+    @Test
+    fun `a managed tablet knows its server`() {
+        show { PairScreen(false, null, null, null, "fms.example.com") { did += it } }
+        compose.onNodeWithText("fms.example.com").assertExists()
     }
 
     @Test
