@@ -65,7 +65,7 @@ jobs:
           disable-animations: true
           script: |
             ./gradlew -I scripts/mirror.init.gradle.kts :app:connectedDebugAndroidTest
-            scripts/test-managed.sh
+            REPEAT=40 scripts/test-managed.sh
       - name: Say what failed
         if: failure()
         run: grep -rh -A 25 "<failure" app/build/outputs/androidTest-results || true

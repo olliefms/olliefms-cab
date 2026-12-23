@@ -37,6 +37,10 @@ adb install -t manager/build/outputs/apk/debug/manager-debug.apk
 adb shell dpm set-device-owner $MANAGER/.Admin
 
 say "Pairing"
+for n in $(seq "${REPEAT:-0}"); do
+  adb shell am instrument -w -e class $CAB.RealAndroidTest $CAB.test/androidx.test.runner.AndroidJUnitRunner > /tmp/again.txt
+  grep -q "^OK" /tmp/again.txt || { echo "Run $n of $REPEAT:"; cat /tmp/again.txt; }
+done
 adb shell am instrument -w -e class "$CAB.RealAndroidTest#pairsKeepsItsSecretReadsItsTripAndSendsWhatTheDriverDoes" \
   $CAB.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/paired.txt
 grep -q "OK (1 test)" /tmp/paired.txt || fail "could not pair"
