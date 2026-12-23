@@ -103,6 +103,18 @@ class OutboxTest {
     }
 
     @Test
+    fun `one the server already took counts as sent`() = runBlocking {
+        val sent = mutableListOf<String>()
+        val box = Outbox(File(dir, "q"), OllieClient(server.url("/").toString().trimEnd('/'), StaticToken("t")), { time }, onSent = { sent += it.key })
+        val key = box.add(arrive("a")).single().key
+        time = time.plusSeconds(8)
+        server.enqueue(problem(422, "idempotency-mismatch"))
+        box.flush()
+        assertEquals(listOf(key), sent)
+        assertTrue(box.waiting().isEmpty() && refused.isEmpty())
+    }
+
+    @Test
     fun `a damaged file is set aside`() = runBlocking {
         val box = outbox()
         box.add(arrive("a"))

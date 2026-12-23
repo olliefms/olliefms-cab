@@ -64,6 +64,11 @@ class TripNowTest {
     }
 
     @Test
+    fun `times go to the server in whole seconds`() {
+        assertEquals("2026-12-23T18:00:00Z", noon.plusNanos(35_249_186).stamp())
+    }
+
+    @Test
     fun `an ETA never goes into the past`() {
         assertEquals(noon.plusSeconds(900), moveEta(noon, 15, noon))
         assertEquals(noon, moveEta(noon, -60, noon))
@@ -71,14 +76,13 @@ class TripNowTest {
     }
 
     @Test
-    fun `a new ETA goes in the call before arrival, and to the next stop after`() {
+    fun `a new ETA is for the stop ahead`() {
         val eta = noon.plusSeconds(3600)
-        val before = checkCall(TripNow(trip("t", "in_transit", stop("a", 1), stop("b", 2))), CallStatus.ON_SCHEDULE, "traffic", eta, noon)
-        val call = (before.single() as Action.CheckCall).call
-        assertEquals(listOf("en_route", null, "a", eta.toString()), listOf(call.status, call.delayReason, call.tripStopId, call.eta))
-        val after = checkCall(TripNow(trip("t", "in_transit", stop("a", 1, arrived = T1), stop("b", 2))), CallStatus.DELAYED, "shipper_receiver", eta, noon)
-        assertEquals(Action.Eta("t", "b", eta.toString()), after[0])
-        val late = (after[1] as Action.CheckCall).call
-        assertEquals(listOf("delayed", "shipper_receiver", "a", null), listOf(late.status, late.delayReason, late.tripStopId, late.eta))
+        fun sent(arrived: String?, status: CallStatus, eta: Instant?) = checkCall(
+            TripNow(trip("t", "in_transit", stop("a", 1, arrived = arrived), stop("b", 2))), status, "traffic", eta, noon,
+        ).call.let { listOf(it.status, it.delayReason, it.tripStopId, it.eta) }
+        assertEquals(listOf("en_route", null, "a", "$eta"), sent(null, CallStatus.ON_SCHEDULE, eta))
+        assertEquals(listOf("at_stop", null, "a", null), sent(T1, CallStatus.ON_SCHEDULE, null))
+        assertEquals(listOf("delayed", "traffic", "b", "$eta"), sent(T1, CallStatus.DELAYED, eta))
     }
 }

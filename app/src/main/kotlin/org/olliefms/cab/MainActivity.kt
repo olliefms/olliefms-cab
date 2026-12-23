@@ -1,0 +1,292 @@
+package org.olliefms.cab
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.edit
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import java.time.Instant
+import java.time.ZoneId
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.olliefms.cab.core.Action
+import org.olliefms.cab.core.Cab
+import org.olliefms.cab.core.CabState
+import org.olliefms.cab.core.CallStatus
+import org.olliefms.cab.core.Daylight
+import org.olliefms.cab.core.PairingLink
+import org.olliefms.cab.core.TripNow
+import org.olliefms.cab.core.checkCall
+import org.olliefms.cab.core.clock
+import org.olliefms.cab.core.place
+import org.olliefms.cab.ui.CabTheme
+import org.olliefms.cab.ui.Doing
+import org.olliefms.cab.ui.DrivingScreen
+import org.olliefms.cab.ui.LocalNarrow
+import org.olliefms.cab.ui.LocalPalette
+import org.olliefms.cab.ui.Need
+import org.olliefms.cab.ui.Notice
+import org.olliefms.cab.ui.PairScreen
+import org.olliefms.cab.ui.Scanner
+import org.olliefms.cab.ui.SetupScreen
+import org.olliefms.cab.ui.StoppedScreen
+import org.olliefms.cab.ui.Words
+import org.olliefms.sdk.OllieApiException
+import org.olliefms.sdk.OllieException
+import org.olliefms.sdk.models.TripStop
+
+class MainActivity : ComponentActivity() {
+    private val app get() = application as CabApp
+    private val needs = mutableStateOf<List<Need>>(emptyList())
+    private val later = mutableStateOf<Set<Need>>(emptySet())
+    private val camera = mutableStateOf(false)
+    private val light = mutableStateOf<Boolean?>(null)
+
+    private val asking = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { look() }
+
+    private val eye = object : SensorEventListener {
+        private val daylight = Daylight()
+        override fun onSensorChanged(event: SensorEvent) {
+            light.value = daylight.lux(event.values[0], event.timestamp / 1_000_000)
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            CabTheme(day = light.value ?: !isSystemInDarkTheme()) {
+                Box(Modifier.fillMaxSize().safeDrawingPadding()) { Root() }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        look()
+        val sensors = getSystemService(SensorManager::class.java)
+        sensors.getDefaultSensor(Sensor.TYPE_LIGHT)?.let { sensors.registerListener(eye, it, SensorManager.SENSOR_DELAY_NORMAL) }
+    }
+
+    override fun onPause() {
+        getSystemService(SensorManager::class.java).unregisterListener(eye)
+        super.onPause()
+    }
+
+    private fun has(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    // What Android still has to be asked for, and the service started once it may run.
+    private fun look() {
+        camera.value = has(Manifest.permission.CAMERA)
+        needs.value = listOfNotNull(
+            Need.LOCATION.takeUnless { CabService.allowed(this) },
+            Need.ALWAYS.takeUnless { has(Manifest.permission.ACCESS_BACKGROUND_LOCATION) },
+            Need.NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS) },
+            Need.BATTERY.takeUnless { getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName) },
+        )
+        if (app.cab.value is Pairing.Done) CabService.start(this)
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun allow(need: Need) {
+        val permissions = when (need) {
+            Need.LOCATION -> arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            Need.ALWAYS -> arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            Need.NOTIFICATIONS -> if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else return
+            Need.BATTERY -> return show(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri()))
+        }
+        // Refused for good, Android no longer asks: its settings page is the only way.
+        val asked = getPreferences(MODE_PRIVATE)
+        if (asked.getBoolean(need.name, false) && permissions.none(::shouldShowRequestPermissionRationale)) {
+            return show(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
+        }
+        asked.edit { putBoolean(need.name, true) }
+        asking.launch(permissions)
+    }
+
+    private fun show(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            Log.w("Cab", "Nothing on this tablet opens $intent", e)
+        }
+    }
+
+    @Composable
+    private fun Root() {
+        val pairing by app.cab.collectAsStateWithLifecycle()
+        when (val now = pairing) {
+            Pairing.Loading -> Unit
+            Pairing.None -> Pairs()
+            is Pairing.Done -> {
+                val state by now.cab.state.collectAsStateWithLifecycle()
+                val need = needs.value.firstOrNull { it !in later.value }
+                val truck by app.truck.collectAsStateWithLifecycle()
+                when {
+                    state.removed -> Pairs()
+                    need != null && !truck.driving -> SetupScreen(need, { allow(need) }, { later.value += need })
+                    else -> Main(now.cab, state, truck)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Pairs() {
+        var busy by remember { mutableStateOf(false) }
+        var problem by remember { mutableStateOf<String?>(null) }
+        val pair: (PairingLink) -> Unit = { link ->
+            if (!busy) {
+                busy = true
+                problem = null
+                // Not this screen's scope: the answer comes once, and turning the tablet must not lose it.
+                val work = app.scope.async { app.pairWith(link) }
+                work.invokeOnCompletion { e ->
+                    runOnUiThread {
+                        busy = false
+                        problem = e?.let(::said)
+                    }
+                }
+            }
+        }
+        LaunchedEffect(Unit) { if (!camera.value && packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) asking.launch(arrayOf(Manifest.permission.CAMERA)) }
+        PairScreen(
+            busy, problem,
+            if (camera.value) { modifier ->
+                Scanner(modifier) { text ->
+                    val link = PairingLink.parse(text)
+                    if (link != null) pair(link) else if (!busy) problem = "Not a pairing code"
+                }
+            } else null,
+            pair,
+        )
+    }
+
+    private fun said(e: Throwable): String = when {
+        e is OllieApiException && e.status == 401 -> "Wrong or expired code"
+        e is OllieApiException && e.status == 429 -> "Too many tries. Wait a few minutes."
+        e is OllieApiException && e.status == 404 -> "This server cannot pair tablets yet"
+        e is OllieException -> "No answer from the server"
+        else -> "Pairing failed"
+    }
+
+    @Composable
+    private fun Main(cab: Cab, state: CabState, truck: Truck) {
+        val now by produceState(Instant.now()) {
+            while (true) {
+                value = Instant.now()
+                delay(1_000L * (60 - value.epochSecond % 60))
+            }
+        }
+        var done by remember { mutableStateOf<Pair<String, String>?>(null) }
+        LaunchedEffect(done) {
+            if (done != null) {
+                delay(8_000)
+                done = null
+            }
+        }
+        val doing = remember(cab) {
+            object : Doing {
+                override fun act(action: Action, said: String) {
+                    lifecycleScope.launch { done = cab.act(action) to said }
+                }
+
+                override fun checkCall(now: TripNow, status: CallStatus, reason: String?, eta: Instant?) {
+                    val at = app.truck.value
+                    act(checkCall(now, status, reason, eta, Instant.now(), at.lat, at.lng), "Check call sent")
+                }
+
+                override fun navigate(stop: TripStop) {
+                    val to = listOf(stop.facility.name, stop.place).joinToString(", ")
+                    show(Intent(Intent.ACTION_VIEW, "geo:0,0?q=${android.net.Uri.encode(to)}".toUri()))
+                }
+            }
+        }
+        Column(Modifier.fillMaxSize()) {
+            if (!LocalNarrow.current) Bar(state, truck, now)
+            else if (!truck.located || truck.paused || !state.online) Words(standing(state, truck).first, 22, Modifier.padding(26.dp, 12.dp, 26.dp, 0.dp), standing(state, truck).second, FontWeight.Bold)
+            if (truck.driving) DrivingScreen(state.now, now)
+            else StoppedScreen(state, now, doing) {
+                val refused = state.refused
+                val last = done
+                when {
+                    refused != null -> Notice(refused(refused.reason), "OK", cab::dismissRefusal)
+                    last != null -> Notice(last.second, "Undo", {
+                        done = null
+                        lifecycleScope.launch { cab.undo(last.first) }
+                    })
+                }
+            }
+        }
+    }
+
+    private fun refused(e: OllieApiException): String =
+        if (e.code == "tablet-feature-off") "Not sent: your company switched this off" else "Not taken: ${e.detail ?: e.title ?: e.code}"
+
+    /** What to say about location and signal, the worst first. */
+    @Composable
+    private fun standing(state: CabState, truck: Truck) = LocalPalette.current.let { p ->
+        when {
+            !truck.located -> "Location off" to p.warn
+            truck.paused -> "Location paused" to p.warn
+            !state.online -> (if (state.waiting > 0) "No signal, ${state.waiting} to send" else "No signal") to p.warn
+            else -> "Location on" to p.good
+        }
+    }
+
+    @Composable
+    private fun Bar(state: CabState, truck: Truck, now: Instant) {
+        val p = LocalPalette.current
+        Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 28.dp), Arrangement.spacedBy(28.dp), Alignment.CenterVertically) {
+            state.self.truck?.unitNumber?.let { Words("Truck $it", 22) }
+            Words(state.self.roster.mapNotNull { it.name }.joinToString(", "), 22, Modifier.weight(1f), weight = FontWeight.SemiBold)
+            val (text, color) = standing(state, truck)
+            Words(text, 22, color = color, weight = FontWeight.SemiBold)
+            Words(clock(now, ZoneId.systemDefault().id, now), 26)
+        }
+        Box(Modifier.fillMaxWidth().height(2.dp).background(p.line))
+    }
+}

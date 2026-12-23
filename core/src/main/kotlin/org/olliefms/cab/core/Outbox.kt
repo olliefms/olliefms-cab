@@ -7,8 +7,10 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -24,6 +26,9 @@ import org.olliefms.sdk.models.CheckCallCreate
 import org.olliefms.sdk.models.HookTrailers
 import org.olliefms.sdk.models.TripStopPatch
 
+/** A time as the server takes it: whole seconds, in UTC. It refuses fractions in a stop's times. */
+fun Instant.stamp(): String = truncatedTo(ChronoUnit.SECONDS).toString()
+
 /** Something the driver did, to be told to the server. It carries its own time, so it can go hours later. */
 @Serializable
 sealed interface Action {
@@ -34,10 +39,6 @@ sealed interface Action {
     @Serializable
     @SerialName("depart")
     data class Depart(val tripId: String, val stopId: String, val at: String) : Action
-
-    @Serializable
-    @SerialName("eta")
-    data class Eta(val tripId: String, val stopId: String, val eta: String) : Action
 
     @Serializable
     @SerialName("check_call")
@@ -69,10 +70,15 @@ class Outbox(
     private val api: OllieApi,
     private val now: () -> Instant = Instant::now,
     private val undoMillis: Long = 8_000,
-    private val onRefused: (Refused) -> Unit = {},
+    private val onRefused: suspend (Refused) -> Unit = {},
+    /** Told of each action the server took, before it leaves the queue. */
+    private val onSent: suspend (Queued) -> Unit = {},
 ) {
     private val files = Mutex()
     private val sending = Mutex()
+
+    // The action being sent; written and read with `files` held.
+    private var going: String? = null
 
     /** Keeps the actions, in order, on disk before it returns. */
     suspend fun add(vararg actions: Action): List<Queued> = locked {
@@ -84,16 +90,10 @@ class Outbox(
     }
 
     /** Takes back an action not sent yet. False when it has gone, or is going. */
-    suspend fun undo(key: String): Boolean {
-        if (!sending.tryLock()) return false
-        try {
-            return locked {
-                val name = names().firstOrNull { read(it)?.key == key } ?: return@locked false
-                File(directory, name).delete()
-            }
-        } finally {
-            sending.unlock()
-        }
+    suspend fun undo(key: String): Boolean = locked {
+        if (key == going) return@locked false
+        val name = names().firstOrNull { read(it)?.key == key } ?: return@locked false
+        File(directory, name).delete()
     }
 
     /** What is waiting, oldest first. */
@@ -106,22 +106,41 @@ class Outbox(
      */
     suspend fun flush() = sending.withLock {
         while (true) {
-            val (name, queued) = locked { names().firstOrNull()?.let { it to read(it) } } ?: return@withLock
+            val (name, queued) = locked { due() } ?: return@withLock
+            try {
+                try {
+                    send(queued)
+                    onSent(queued)
+                } catch (e: OllieApiException) {
+                    when {
+                        // The server took it before, and what it asks of a repeat has changed since.
+                        e.code == "idempotency-mismatch" -> onSent(queued)
+                        e.isFinal() -> onRefused(Refused(queued, e))
+                        else -> throw e
+                    }
+                }
+                locked { File(directory, name).delete() }
+            } finally {
+                withContext(NonCancellable) { locked { going = null } }
+            }
+        }
+    }
+
+    // The oldest action, if its time has come, marked as going.
+    private fun due(): Pair<String, Queued>? {
+        for (name in names()) {
+            val queued = read(name)
             if (queued == null) {
                 // Not readable: written by a newer version, or a damaged disk. Set aside, not lost.
-                locked { File(directory, name).renameTo(File(directory, "$name.bad")) }
+                File(directory, name).renameTo(File(directory, "$name.bad"))
                 continue
             }
             // A clock set back must not hold an action for hours.
-            if (queued.sendAfter - now().toEpochMilli() in 1..undoMillis) return@withLock
-            try {
-                send(queued)
-            } catch (e: OllieApiException) {
-                if (!e.isFinal()) throw e
-                onRefused(Refused(queued, e))
-            }
-            locked { File(directory, name).delete() }
+            if (queued.sendAfter - now().toEpochMilli() in 1..undoMillis) return null
+            going = queued.key
+            return name to queued
         }
+        return null
     }
 
     private suspend fun send(queued: Queued) {
@@ -129,7 +148,6 @@ class Outbox(
         when (val a = queued.action) {
             is Action.Arrive -> api.trips.updateStop(a.tripId, a.stopId, TripStopPatch(actualArrival = Opt.Value(a.at)), options)
             is Action.Depart -> api.trips.updateStop(a.tripId, a.stopId, TripStopPatch(actualDeparture = Opt.Value(a.at)), options)
-            is Action.Eta -> api.trips.updateStop(a.tripId, a.stopId, TripStopPatch(eta = Opt.Value(a.eta)), options)
             is Action.CheckCall -> api.checkCalls.create(a.tripId, a.call, options)
             is Action.Trailers -> api.me.hookTrailers(a.hook, options)
         }

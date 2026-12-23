@@ -1,0 +1,98 @@
+package org.olliefms.cab.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+@Composable
+fun Words(
+    text: String,
+    size: Int,
+    modifier: Modifier = Modifier,
+    color: Color = LocalPalette.current.ink,
+    weight: FontWeight = FontWeight.ExtraBold,
+    lines: Int = 1,
+) = Text(
+    text, modifier, color, fontSize = size.sp, fontWeight = weight, lineHeight = (size * 1.12).sp,
+    maxLines = lines, overflow = TextOverflow.Ellipsis, style = LocalTextStyle.current,
+)
+
+/** A label over what it names. */
+@Composable
+fun Fact(label: String, value: String, size: Int, modifier: Modifier = Modifier, color: Color = LocalPalette.current.ink, lines: Int = 1) =
+    Column(modifier) {
+        Words(label, (size * 0.42).toInt().coerceIn(22, 30), color = LocalPalette.current.dim, weight = FontWeight.Bold)
+        Words(value, size, color = color, lines = lines)
+    }
+
+/** A button. [main] is the one thing to do on a screen; [chosen] marks the choice made among several. */
+@Composable
+fun Press(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = 84.dp,
+    size: Int = 28,
+    main: Boolean = false,
+    chosen: Boolean? = null,
+    enabled: Boolean = true,
+) {
+    val p = LocalPalette.current
+    val shape = RoundedCornerShape(16.dp)
+    val (back, ink) = when {
+        chosen == true -> p.ink to p.back
+        main && !enabled -> p.card to p.dim
+        main -> p.go to p.onGo
+        else -> p.card to p.ink
+    }
+    Box(
+        modifier.height(height).clip(shape).background(back)
+            .then(if (main || chosen == true) Modifier else Modifier.border(BorderStroke(2.dp, p.line), shape))
+            .then(
+                if (chosen == null) Modifier.clickable(enabled, role = Role.Button, onClick = onClick)
+                else Modifier.selectable(chosen, enabled, Role.RadioButton, onClick = onClick),
+            )
+            .padding(horizontal = 4.dp),
+        Alignment.Center,
+    ) { Words(label, size, color = ink) }
+}
+
+/** Says what was done, with the way back beside it. */
+@Composable
+fun Notice(text: String, button: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.ink).padding(start = 22.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+        Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+    ) {
+        Words(text, 26, Modifier.weight(1f), p.back, FontWeight.Bold, lines = 3)
+        Box(
+            Modifier.height(72.dp).clip(RoundedCornerShape(10.dp)).border(2.dp, p.back, RoundedCornerShape(10.dp))
+                .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 28.dp),
+            Alignment.Center,
+        ) { Words(button, 26, color = p.back) }
+    }
+}

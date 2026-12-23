@@ -7,9 +7,9 @@ import org.olliefms.sdk.models.CheckCallCreate
 enum class CallStatus { ON_SCHEDULE, DELAYED, PROBLEM }
 
 /**
- * What to send for a check call. The call is about the current stop. A new ETA is
- * for the stop ahead: once the truck has arrived that is another stop, so the
- * ETA goes to it by itself, first, for the office to have it when the call comes in.
+ * What to send for a check call. It is about the current stop, unless it gives
+ * a new ETA after the truck has arrived: that is for the stop ahead, and the
+ * server writes an ETA to the stop the call is about.
  *
  * @param delayReason the server's word, with [CallStatus.DELAYED] only
  * @param eta null when the driver left it as it was
@@ -22,24 +22,22 @@ fun checkCall(
     at: Instant,
     lat: Double? = null,
     lng: Double? = null,
-): List<Action> {
-    val same = now.ahead?.id == now.current?.id
-    val call = CheckCallCreate(
-        status = when (status) {
-            CallStatus.ON_SCHEDULE -> if (now.arrived) "at_stop" else "en_route"
-            CallStatus.DELAYED -> "delayed"
-            CallStatus.PROBLEM -> "issue"
-        },
-        delayReason = delayReason.takeIf { status == CallStatus.DELAYED },
-        recordedAt = at.toString(),
-        tripStopId = now.current?.id,
-        lat = lat,
-        lng = lng,
-        eta = eta?.takeIf { same }?.toString(),
-    )
-    val ahead = now.ahead
-    return listOfNotNull(
-        if (eta != null && ahead != null && !same) Action.Eta(now.trip.id, ahead.id, eta.toString()) else null,
-        Action.CheckCall(now.trip.id, call),
+): Action.CheckCall {
+    val about = if (eta != null) now.ahead else now.current
+    return Action.CheckCall(
+        now.trip.id,
+        CheckCallCreate(
+            status = when (status) {
+                CallStatus.ON_SCHEDULE -> if (now.arrived && about == now.current) "at_stop" else "en_route"
+                CallStatus.DELAYED -> "delayed"
+                CallStatus.PROBLEM -> "issue"
+            },
+            delayReason = delayReason.takeIf { status == CallStatus.DELAYED },
+            recordedAt = at.stamp(),
+            tripStopId = about?.id,
+            lat = lat,
+            lng = lng,
+            eta = eta?.takeIf { about != null }?.stamp(),
+        ),
     )
 }

@@ -9,10 +9,29 @@ electronic logbook.
 The drivers' phone app and the [office app](https://github.com/olliefms/olliefms-app)
 are separate.
 
-**Status:** early. The rules that need no screen are here and tested. The
-Android app itself comes next.
+**Status:** early. It pairs, sends location in the background and shows the
+trip, but has not run in a truck yet. Pairing needs an olliefms-server with
+pairing codes. There is no download yet: [build it](CONTRIBUTING.md).
 
-[Work on it](CONTRIBUTING.md)
+## Setting up a tablet
+
+Android 10 or newer, with GPS. The server must have an `https` address.
+
+1. Install the app and open it.
+2. In OllieFMS, open Settings, Truck tablets, and add a tablet to the truck.
+   Scan the code it shows, or type the server's address and the code.
+3. Allow what the app asks for. "Allow all the time" and "Run in the background"
+   let location start again by itself after the tablet restarts.
+
+Some makers stop background apps in settings of their own. On Samsung tablets,
+also add OllieFMS Cab under Battery, Never auto sleeping apps.
+
+What the tablet shows, and how often it sends location off its charger, are set
+in OllieFMS for the whole company or for one truck. Points and entries made
+without signal are kept on the tablet and sent later, with their own times.
+
+To move a tablet to another truck, retire it in OllieFMS. It then asks for a new
+code. What it had not sent by then is dropped.
 
 ## Licence
 

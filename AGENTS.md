@@ -11,7 +11,14 @@ The design record, with the reasons, is https://claude.ai/artifact/RSjKocoLeyRxF
   - `LocationPlan.kt`: how often to record location, and when to pause.
   - `TripNow.kt`: which trip and stop the truck is on, early or late, and times as shown.
   - `CheckCalls.kt`: what a check call and its new ETA send.
+  - `Cab.kt`: a paired tablet, tying these together with the server and what is saved on disk.
+  - `Tablet.kt`: the company's choices, and calls the SDK does not have yet.
   - `Outbox.kt`: keeps what the driver did until the server has it.
+- `app/`: the Android app.
+  - `CabService.kt`: runs for as long as the tablet is on; location, sending and the notification live here.
+  - `Restart.kt`: starts it again after a reboot, an update, or Android closing the app.
+  - `ui/`: the screens, in Compose. `Theme.kt` has every colour, and scales each screen from one of two boards
+    (1280 by 800, or 420 by 800 for a split screen). Sizes in the screens are the board's.
 - `sdk-version`: the commit of olliefms-sdk this builds against. `scripts/get-sdk.sh` puts its source in `.sdk/`.
 
 ## Rules
@@ -23,9 +30,16 @@ The design record, with the reasons, is https://claude.ai/artifact/RSjKocoLeyRxF
 - **Hours are planning only.** Never call them a log or a record of duty status.
 - **Times show on the stop's own clock.**
 - **Labels are the trade's usual words**, one or two of them. No text that explains what the screen already shows.
-- **Touch targets are at least 70 dp**, and nothing needs typing that a button can do.
-- Every server call goes through the SDK.
+- **Most trucks keep a GPS or ELD app in front.** Location must not depend on the app being seen, and every screen must
+  work in a narrow pane.
+- **Arrivals and departures are the server's to work out** from the positions. The buttons correct them.
+- **Touch targets are at least 60 on the board**, and nothing needs typing that a button can do.
+- Every server call goes through the SDK. Send times with `Instant.stamp()`: the server refuses fractions of a second in
+  a stop's times.
+- No Google Play services: many truck tablets have none.
 
 ## Before a pull request
 
-`./gradlew :core:test`
+`./gradlew :core:test :app:testDebugUnitTest :app:lintDebug`, then look at `app/build/screens`.
+
+Where Maven Central limits requests, set `ROBOLECTRIC_REPO` to a mirror for the app tests.

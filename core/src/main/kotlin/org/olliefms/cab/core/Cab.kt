@@ -1,0 +1,186 @@
+package org.olliefms.cab.core
+
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.time.Instant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import okhttp3.OkHttpClient
+import org.olliefms.sdk.OllieApiException
+import org.olliefms.sdk.OllieAuthException
+import org.olliefms.sdk.OllieClient
+import org.olliefms.sdk.OllieException
+import org.olliefms.sdk.OllieJson
+import org.olliefms.sdk.auth.DeviceCredential
+import org.olliefms.sdk.auth.TokenProvider
+import org.olliefms.sdk.models.Trip
+import org.olliefms.sdk.models.TripStop
+import org.olliefms.sdk.positions.FilePositionQueue
+import org.olliefms.sdk.positions.PositionReporter
+
+/** What the screens show. */
+data class CabState(
+    val self: TabletSelf = TabletSelf(),
+    /** The trips with what the driver did already in them, sent or not. */
+    val trips: List<Trip> = emptyList(),
+    /** Actions not sent yet. */
+    val waiting: Int = 0,
+    /** Whether the server answered last time. */
+    val online: Boolean = true,
+    /** The office took this tablet off its truck: it must be paired again. */
+    val removed: Boolean = false,
+    /** The last action the server would not take, until dismissed. */
+    val refused: Refused? = null,
+) {
+    val now: TripNow? get() = TripNow.of(trips)
+}
+
+/**
+ * A paired tablet: what it knows, what it has still to send, and its location.
+ * Everything is kept under [directory], which is this pairing's alone, so that
+ * a tablet moved to another truck never sends the old truck's points as its own.
+ */
+class Cab(
+    paired: PairedTablet,
+    private val directory: File,
+    http: OkHttpClient,
+    private val now: () -> Instant = Instant::now,
+    auth: TokenProvider = DeviceCredential(paired.server, paired.deviceId, paired.secret, http),
+) {
+    private val client = OllieClient(paired.server, auth, http)
+    private val saved = File(directory, "last.json")
+    private val syncing = Mutex()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    // As the server last gave it; `state` has the waiting actions on top.
+    private var known = Known()
+    private val mutable = MutableStateFlow(CabState())
+    val state: StateFlow<CabState> = mutable.asStateFlow()
+
+    val reporter = PositionReporter(client, FilePositionQueue(File(directory, "positions")))
+
+    private val outbox = Outbox(
+        File(directory, "actions"),
+        client,
+        now,
+        onRefused = { refused -> mutable.update { it.copy(refused = refused) } },
+        // Into what is saved too: with no answer to the reading that follows,
+        // the screen must not ask for the same thing again.
+        onSent = { sent -> save(known.copy(trips = known.trips.with(sent.action))) },
+    )
+
+    @Serializable
+    private data class Known(val self: TabletSelf = TabletSelf(), val trips: List<Trip> = emptyList())
+
+    /** Shows what was known before the app started. Call once, first. */
+    suspend fun load() {
+        known = withContext(Dispatchers.IO) {
+            runCatching { OllieJson.decodeFromString(Known.serializer(), saved.readText()) }.getOrDefault(Known())
+        }
+        show()
+    }
+
+    /** Keeps what the driver did and shows it at once. Returns its key, for [undo]. */
+    suspend fun act(action: Action): String {
+        val key = outbox.add(action).single().key
+        show()
+        wake.trySend(Unit)
+        return key
+    }
+
+    /** False when it has already gone. */
+    suspend fun undo(key: String): Boolean = outbox.undo(key).also { show() }
+
+    fun dismissRefusal() = mutable.update { it.copy(refused = null) }
+
+    /** Syncs now rather than at the next turn: the app came on screen, or the network came back. */
+    fun hurry() {
+        wake.trySend(Unit)
+    }
+
+    /** Sends and reads, until cancelled. [onScreen] says whether anybody can see the app. */
+    suspend fun run(onScreen: () -> Boolean) {
+        while (true) {
+            sync()
+            val state = mutable.value
+            val wait = when {
+                state.removed -> 300_000L
+                // Just past the time left for Undo.
+                state.waiting > 0 && state.online -> 9_000L
+                onScreen() || state.waiting > 0 -> 60_000L
+                else -> 300_000L
+            }
+            withTimeoutOrNull(wait) { wake.receive() }
+        }
+    }
+
+    /** Sends what is due, then reads this tablet and its trips. */
+    suspend fun sync() = syncing.withLock {
+        try {
+            var stopped: OllieException? = null
+            try {
+                outbox.flush()
+            } catch (e: OllieException) {
+                stopped = e
+            }
+            // Even when sending stopped: one action in trouble must not leave the trip out of date.
+            val self = client.tabletSelf()
+            val may = self.tablet.trip || self.tablet.checkCalls || self.tablet.hours
+            val trips = if (may) client.trips.list(status = listOf("dispatched", "in_transit")).items else emptyList()
+            save(Known(self, trips))
+            mutable.update { it.copy(online = stopped == null || stopped is OllieApiException, removed = false) }
+        } catch (e: OllieAuthException) {
+            mutable.update { it.copy(online = e.status == 401, removed = e.status == 401) }
+        } catch (e: OllieException) {
+            mutable.update { it.copy(online = e is OllieApiException) }
+        } catch (e: IOException) {
+            // The disk: what is shown stays, and the next turn tries again.
+            mutable.update { it.copy(online = false) }
+        }
+        show()
+    }
+
+    private suspend fun show() {
+        val waiting = outbox.waiting()
+        mutable.update { s ->
+            s.copy(
+                self = known.self,
+                trips = waiting.fold(known.trips) { trips, queued -> trips.with(queued.action) },
+                waiting = waiting.size,
+            )
+        }
+    }
+
+    private suspend fun save(next: Known) {
+        known = next
+        withContext(Dispatchers.IO) {
+            directory.mkdirs()
+            val temp = File(directory, "last.json.tmp")
+            temp.writeText(OllieJson.encodeToString(Known.serializer(), next))
+            Files.move(temp.toPath(), saved.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
+
+// The trips as they will be once the server has the action.
+private fun List<Trip>.with(action: Action): List<Trip> = when (action) {
+    is Action.Arrive -> stop(action.tripId, action.stopId) { it.copy(actualArrival = action.at) }
+    is Action.Depart -> stop(action.tripId, action.stopId) { it.copy(actualArrival = it.actualArrival ?: action.at, actualDeparture = action.at) }
+    is Action.CheckCall -> action.call.eta?.let { eta -> stop(action.tripId, action.call.tripStopId) { it.copy(eta = eta) } } ?: this
+    is Action.Trailers -> this
+}
+
+private fun List<Trip>.stop(tripId: String, stopId: String?, change: (TripStop) -> TripStop): List<Trip> = map { trip ->
+    if (trip.id != tripId) trip else trip.copy(stops = trip.stops?.map { if (it.id == stopId) change(it) else it })
+}
