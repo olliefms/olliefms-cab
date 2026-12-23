@@ -737,6 +737,22 @@ class CabTest {
     }
 
     @Test
+    fun `a closed company is told with nothing to send, and stays told without an answer`() = runBlocking {
+        self = """{"id":"p","kind":"device","truck":{"id":"tr","unitNumber":"1208"},"tablet":{"trip":false,"checkCalls":false,"hours":false,"trailers":false,"permitBook":true}}"""
+        val cab = cab()
+        shut = "tenant-suspended"
+        cab.sync()
+        assertEquals("Company suspended", cab.state.value.shut)
+        down = true
+        cab.sync()
+        assertEquals("Company suspended", cab.state.value.shut)
+        down = false
+        shut = null
+        cab.sync()
+        assertEquals(null, cab.state.value.shut)
+    }
+
+    @Test
     fun `with only trailers on, the tablet still knows where one is dropped`() = runBlocking {
         self = """{"id":"p","kind":"device","tablet":{"trip":false,"checkCalls":false,"hours":false,"trailers":true}}"""
         val cab = cab()

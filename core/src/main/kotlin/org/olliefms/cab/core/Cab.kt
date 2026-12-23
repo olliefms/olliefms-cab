@@ -326,8 +326,9 @@ class Cab(
             mutable.update { it.copy(online = removed || shut != null, removed = removed, shut = shut ?: it.shut.takeUnless { removed }) }
         } catch (e: OllieException) {
             failures++
-            // Without an answer, it is as it was.
-            mutable.update { it.copy(online = e is OllieApiException, shut = if (e is OllieApiException) e.shut() else it.shut) }
+            // Without an answer of the server's own, or with a fault, a closed company is as closed as it was.
+            val said = e is OllieApiException && e.type != null && e.status < 500
+            mutable.update { it.copy(online = e is OllieApiException, shut = e.shut() ?: it.shut.takeUnless { said }) }
         } catch (e: IOException) {
             // The disk: what is shown stays, and a later turn tries again.
             failures++

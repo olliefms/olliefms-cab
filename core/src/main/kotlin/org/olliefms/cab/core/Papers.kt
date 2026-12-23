@@ -76,8 +76,9 @@ internal class Kept(private val directory: File, private val now: () -> Instant)
         } catch (_: OllieAuthException) {
             false
         } catch (e: OllieApiException) {
-            hold(name)
-            e.status != 401 && e.status != 429
+            val shut = e.shut() != null
+            if (!shut) hold(name)
+            !shut && e.status != 401 && e.status != 429
         } catch (_: OllieException) {
             hold(name)
             true

@@ -64,12 +64,12 @@ private fun Find(state: CabState, doing: Doing) {
     var found by remember { mutableStateOf<List<AvailableTrailer>?>(emptyList()) }
     var asked by remember { mutableStateOf<String?>(null) }
     val number = unit.trim()
-    LaunchedEffect(number, state.online) {
+    LaunchedEffect(number, state.online, state.shut) {
         if (number.isNotEmpty()) delay(400)
         while (true) {
             found = doing.findTrailers(number)
             asked = number
-            if (found != null) break
+            if (found != null || state.shut != null) break
             delay(15_000)
         }
     }
@@ -85,7 +85,7 @@ private fun Find(state: CabState, doing: Doing) {
         Line(t.unitNumber, about, "Hook") { hook(Trailer.of(t)) }
     }
     if (asked != number) return
-    if (found == null) Words(if (state.online) "Can't search now" else "No signal", 24, color = p.warn, weight = FontWeight.Bold)
+    if (found == null) Words(state.shut ?: if (state.online) "Can't search now" else "No signal", 24, color = p.warn, weight = FontWeight.Bold)
     if (number.isEmpty()) return
     val shown = (free.map { it.unitNumber } + state.trailers.map { it.unit }).any { it.equals(number, ignoreCase = true) }
     // Not standing free, it may still be recorded: on another truck, or out of service. Its number alone finds

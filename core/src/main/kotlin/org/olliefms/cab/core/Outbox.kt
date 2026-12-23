@@ -75,7 +75,7 @@ data class Queued(
 )
 
 /** Why the server answers nobody in this company for now; null for any other error. */
-internal fun OllieException.shut(): String? = when ((this as? OllieApiException)?.code ?: (this as? OllieAuthException)?.code) {
+fun OllieException.shut(): String? = when ((this as? OllieApiException)?.code ?: (this as? OllieAuthException)?.code) {
     "company-closed" -> "Company closed"
     "tenant-suspended" -> "Company suspended"
     else -> null
@@ -160,7 +160,13 @@ class Outbox(
                 } catch (e: OllieApiException) {
                     when {
                         // It works again once the company is opened again, and nothing may be lost until then.
-                        e.shut() != null -> throw e
+                        e.shut() != null -> {
+                            // The days it is closed are no days the server failed.
+                            if (queued.failingSince != null) {
+                                locked { save(name, JSON.encodeToString(Queued.serializer(), queued.copy(failingSince = null))) }
+                            }
+                            throw e
+                        }
                         // The server took it before, and what it asks of a repeat has changed since.
                         e.code == "idempotency-mismatch" -> onSent(queued)
                         e.isFinal() || e.isFault() && lasting(queued) -> locked {
