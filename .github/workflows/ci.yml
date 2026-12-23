@@ -18,10 +18,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          # Fewer downloads: Maven Central turns busy runners away.
           cache: gradle
       - run: scripts/get-sdk.sh
-      - run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      # Maven Central turns GitHub's runners away when they are busy.
+      - run: ./gradlew -I scripts/mirror.init.gradle.kts :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        env:
+          ROBOLECTRIC_REPO: https://maven-central.storage-download.googleapis.com/maven2
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -42,4 +42,5 @@ The design record, with the reasons, is https://claude.ai/artifact/RSjKocoLeyRxF
 
 `./gradlew :core:test :app:testDebugUnitTest :app:lintDebug`, then look at `app/build/screens`.
 
-Where Maven Central limits requests, set `ROBOLECTRIC_REPO` to a mirror for the app tests.
+Where Maven Central answers 429, do as CI does: `-I scripts/mirror.init.gradle.kts`, and `ROBOLECTRIC_REPO` for the app
+tests.
