@@ -12,6 +12,7 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -35,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
@@ -92,7 +92,15 @@ class MainActivity : ComponentActivity() {
         app.cab.flatMapLatest { (it as? Pairing.Done)?.cab?.state ?: flowOf(null) }.map { it?.self?.brand?.mainColor }.distinctUntilChanged()
     }
 
-    private val asking = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { look() }
+    private var askedAt = 0L
+    private val asking = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+        // Refused for good, Android answers by itself, faster than a person can: its settings page is the only way.
+        val refused = answers.isNotEmpty() && answers.values.none { it }
+        if (refused && SystemClock.elapsedRealtime() - askedAt < NO_DIALOG && answers.keys.none(::shouldShowRequestPermissionRationale)) {
+            show(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
+        }
+        look()
+    }
 
     private val eye = object : SensorEventListener {
         private val daylight = Daylight()
@@ -154,16 +162,11 @@ class MainActivity : ComponentActivity() {
             Need.NOTIFICATIONS -> if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else return
             Need.BATTERY -> return show(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri()))
         }
-        ask(need.name, permissions)
+        ask(permissions)
     }
 
-    private fun ask(name: String, permissions: Array<String>) {
-        // Refused for good, Android no longer asks: its settings page is the only way.
-        val asked = getPreferences(MODE_PRIVATE)
-        if (asked.getBoolean(name, false) && permissions.none(::shouldShowRequestPermissionRationale)) {
-            return show(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
-        }
-        asked.edit { putBoolean(name, true) }
+    private fun ask(permissions: Array<String>) {
+        askedAt = SystemClock.elapsedRealtime()
         asking.launch(permissions)
     }
 
@@ -222,7 +225,7 @@ class MainActivity : ComponentActivity() {
                 // Not this screen's scope: the answer comes once, and turning the tablet must not lose it.
                 val work = app.scope.async { app.pairWith(link) }
                 work.invokeOnCompletion { e ->
-                    if (e != null) Log.e("Cab", "Pairing failed: ${trace(e)}")
+                    if (e != null) logged(e)
                     runOnUiThread {
                         busy = false
                         problem = e?.let(::said)
@@ -249,7 +252,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             } else null,
-            if (packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) ({ ask("CAMERA", arrayOf(Manifest.permission.CAMERA)) }) else null,
+            if (packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) ({ ask(arrayOf(Manifest.permission.CAMERA)) }) else null,
             pair,
         )
     }
@@ -263,8 +266,11 @@ class MainActivity : ComponentActivity() {
     }
 
     // Without the messages: one about an answer that cannot be read may quote the secret in it.
-    private fun trace(e: Throwable): String = generateSequence(e) { it.cause }.take(5).joinToString("\nCaused by: ") {
-        "${it.javaClass.name}\n${it.stackTrace.joinToString("\n") { at -> "    at $at" }}"
+    // Each cause by itself, since Android cuts a long entry short.
+    private fun logged(e: Throwable) = generateSequence(e) { it.cause }.take(5).forEachIndexed { i, cause ->
+        val answer = (cause as? OllieApiException)?.let { " ${it.status} ${it.code}" }.orEmpty()
+        val at = cause.stackTrace.take(25).joinToString("") { "\n    at $it" }
+        Log.e("Cab", "${if (i == 0) "Pairing failed" else "Caused by"}: ${cause.javaClass.name}$answer$at")
     }
 
     @Composable
@@ -287,13 +293,19 @@ class MainActivity : ComponentActivity() {
             object : Doing {
                 override fun act(action: Action, said: String) {
                     // Not this screen's scope: closing the app just after pressing must not lose it.
-                    val work = app.scope.async { cab.act(action) }
+                    val work = app.scope.async {
+                        try {
+                            cab.act(action)
+                        } catch (e: IOException) {
+                            Log.e("Cab", "An action could not be saved", e)
+                            throw e
+                        }
+                    }
                     // Said only once it is on the disk.
                     lifecycleScope.launch {
                         done = try {
                             work.await() to said
-                        } catch (e: IOException) {
-                            Log.e("Cab", "An action could not be saved", e)
+                        } catch (_: IOException) {
                             null to "Not saved. The tablet's storage may be full."
                         }
                     }
@@ -336,5 +348,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private companion object {
+        /** Milliseconds: nobody reads and answers a question faster. */
+        const val NO_DIALOG = 400
     }
 }

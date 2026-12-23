@@ -76,7 +76,7 @@ internal fun PapersPage(state: CabState, now: Instant, doing: Doing) {
 }
 
 // One sheet of a kept file; a picture has one.
-private data class Sheet(val file: File, val index: Int)
+internal data class Sheet(val file: File, val index: Int)
 
 @Composable
 private fun Paper(item: PermitBookItemsItem, state: CabState, doing: Doing, close: () -> Unit) {
@@ -126,7 +126,7 @@ private fun Picture(sheet: Sheet, modifier: Modifier) {
 
 private fun File.isPdf(): Boolean = inputStream().use { s -> ByteArray(5).let { s.read(it) == 5 && it.decodeToString() == "%PDF-" } }
 
-private fun sheets(file: File): List<Sheet> = try {
+internal fun sheets(file: File): List<Sheet> = try {
     if (file.isPdf()) pdf(file) { r -> List(r.pageCount) { Sheet(file, it) } } else listOf(Sheet(file, 0))
 } catch (_: IOException) {
     listOf(Sheet(file, 0))
@@ -138,7 +138,7 @@ private fun sheets(file: File): List<Sheet> = try {
 private fun <T> pdf(file: File, use: (PdfRenderer) -> T): T =
     ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { PdfRenderer(it).use(use) }
 
-private fun draw(sheet: Sheet): Result<Bitmap> = runCatching {
+internal fun draw(sheet: Sheet): Result<Bitmap> = runCatching {
     if (sheet.file.isPdf()) pdf(sheet.file) { r ->
         r.openPage(sheet.index).use { page ->
             val height = (WIDTH.toLong() * page.height / page.width.coerceAtLeast(1)).toInt().coerceIn(1, WIDTH * 4)
