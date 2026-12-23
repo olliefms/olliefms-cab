@@ -23,6 +23,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
 import org.olliefms.sdk.OllieApiException
 import org.olliefms.sdk.OllieAuthException
@@ -167,10 +170,17 @@ class Cab(
         else -> copy(trips = trips.with(action))
     }
 
+    // A trip saved by an older version of the app may lack what this one needs. The truck, crew and choices still stand.
+    private fun read(saved: JsonObject): Known = try {
+        OllieJson.decodeFromJsonElement(Known.serializer(), saved)
+    } catch (_: SerializationException) {
+        Known(self = OllieJson.decodeFromJsonElement(TabletSelf.serializer(), saved.getValue("self")))
+    }
+
     /** Shows what was known before the app started. Call once, first. */
     suspend fun load() {
         known = withContext(Dispatchers.IO) {
-            runCatching { OllieJson.decodeFromString(Known.serializer(), saved.readText()) }.getOrDefault(Known())
+            runCatching { read(OllieJson.parseToJsonElement(saved.readText()).jsonObject) }.getOrDefault(Known())
         }
         show()
     }

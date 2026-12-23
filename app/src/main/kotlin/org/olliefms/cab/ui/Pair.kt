@@ -29,37 +29,42 @@ import org.olliefms.cab.core.PairingLink
 /**
  * Pairs the tablet to its truck.
  *
- * @param camera shows the camera and reads codes; null without one, or without leave to use it
+ * @param camera shows the camera and reads codes; null without leave to use it
+ * @param allowCamera asks for that leave; null on a tablet without a camera
  */
 @Composable
-fun PairScreen(busy: Boolean, problem: String?, camera: (@Composable (Modifier) -> Unit)?, pair: (PairingLink) -> Unit) {
+fun PairScreen(busy: Boolean, problem: String?, camera: (@Composable (Modifier) -> Unit)?, allowCamera: (() -> Unit)?, pair: (PairingLink) -> Unit) {
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
     var typing by rememberSaveable { mutableStateOf(false) }
     var server by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
-    val byHand = typing || camera == null
+    val byHand = typing || camera == null && allowCamera == null
     val say: @Composable () -> Unit = {
         Words("Pair this tablet", if (narrow) 42 else 60, lines = 2)
         if (byHand) {
-            Entry("Server", server, KeyboardType.Uri) { server = it }
+            Entry("Server or company", server, KeyboardType.Uri) { server = it }
             Entry("Code", code, KeyboardType.Ascii) { code = it }
             val link = PairingLink.typed(server, code)
             Press(if (busy) "Pairing" else "Pair", { link?.let(pair) }, Modifier.fillMaxWidth(), 96.dp, 34, main = true, enabled = link != null && !busy)
-            if (camera != null) Press("Scan code", { typing = false }, Modifier.fillMaxWidth())
+            if (camera != null || allowCamera != null) Press("Scan code", {
+                typing = false
+                if (camera == null) allowCamera?.invoke()
+            }, Modifier.fillMaxWidth())
         } else {
             Words("Scan the code from OllieFMS, Settings, Truck tablets.", 26, color = p.dim, weight = FontWeight.SemiBold, lines = 3)
+            if (camera == null) Press("Scan code", { allowCamera?.invoke() }, Modifier.fillMaxWidth(), 96.dp, 34, main = true)
             Press("Enter code instead", { typing = true }, Modifier.fillMaxWidth())
         }
         if (problem != null) Words(problem, 26, color = p.warn, weight = FontWeight.Bold, lines = 3)
     }
     val frame = Modifier.clip(RoundedCornerShape(20.dp)).background(p.card).border(4.dp, p.go, RoundedCornerShape(20.dp))
-    if (narrow || byHand) {
+    if (narrow || byHand || camera == null) {
         Column(
             Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(if (narrow) 26.dp else 64.dp),
             Arrangement.spacedBy(20.dp),
         ) {
-            if (!byHand) camera(Modifier.fillMaxWidth().height(340.dp).then(frame))
+            if (!byHand) camera?.invoke(Modifier.fillMaxWidth().height(340.dp).then(frame))
             say()
         }
     } else {

@@ -136,6 +136,17 @@ class CabTest {
     }
 
     @Test
+    fun `an app update that cannot read a saved trip keeps the truck and crew`() = runBlocking {
+        cab().sync()
+        val saved = File(dir, "last.json")
+        saved.writeText(saved.readText().replace("\"tripNumber\"", "\"wasNumber\""))
+        down = true
+        val s = cab().also { it.load() }.state.value
+        assertEquals("1208", s.self.truck?.unitNumber)
+        assertEquals("Dale Harris", s.self.roster.single().name)
+    }
+
+    @Test
     fun `knows its truck, crew and choices, and keeps them without signal`() = runBlocking {
         cab().sync()
         down = true
@@ -235,6 +246,7 @@ class CabTest {
         cab.sync()
         assertEquals("""{"trailers":[],"dropFacilityId":"f1"}""", hooks.last())
         assertEquals("Hooking nobody not taken: No", cab.state.value.run { told(refused!!) })
+        assertEquals("Hooking nobody not taken: a trailer is on another trip", cab.state.value.run { told(refused!!.copy(code = "on-another-trip")) })
     }
 
     @Test

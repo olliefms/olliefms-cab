@@ -5,15 +5,14 @@ import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -35,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
@@ -55,7 +53,6 @@ import org.olliefms.cab.core.Action
 import org.olliefms.cab.core.Cab
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.CallStatus
-import org.olliefms.cab.core.Daylight
 import org.olliefms.cab.core.PairingLink
 import org.olliefms.cab.core.PaperPage
 import org.olliefms.cab.core.TripNow
@@ -85,27 +82,27 @@ class MainActivity : ComponentActivity() {
     private val needs = mutableStateOf<List<Need>>(emptyList())
     private val later = mutableStateOf<Set<Need>>(emptySet())
     private val camera = mutableStateOf(false)
-    private val light = mutableStateOf<Boolean?>(null)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val company by lazy {
         app.cab.flatMapLatest { (it as? Pairing.Done)?.cab?.state ?: flowOf(null) }.map { it?.self?.brand?.mainColor }.distinctUntilChanged()
     }
 
-    private val asking = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { look() }
-
-    private val eye = object : SensorEventListener {
-        private val daylight = Daylight()
-        override fun onSensorChanged(event: SensorEvent) {
-            light.value = daylight.lux(event.values[0], event.timestamp / 1_000_000)
+    private var askedAt = 0L
+    private val asking = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+        // Refused for good, Android answers by itself, faster than a person can: its settings page is the only way.
+        val refused = answers.isNotEmpty() && answers.values.none { it }
+        if (refused && SystemClock.elapsedRealtime() - askedAt < NO_DIALOG && answers.keys.none(::shouldShowRequestPermissionRationale)) {
+            show(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
         }
-
-        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        look()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // No screensaver over the next stop, for as long as the app shows, beside another app too.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // The pairing may be read only after the app is up, and pairing is done on screen.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { app.cab.collect { if (it is Pairing.Done) CabService.start(this@MainActivity) } }
@@ -114,7 +111,7 @@ class MainActivity : ComponentActivity() {
         val known = (app.cab.value as? Pairing.Done)?.cab?.state?.value?.self?.brand?.mainColor
         setContent {
             val main by company.collectAsStateWithLifecycle(known)
-            CabTheme(day = light.value ?: !isSystemInDarkTheme(), main) {
+            CabTheme(day = !isSystemInDarkTheme(), main) {
                 Root()
             }
         }
@@ -123,13 +120,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         look()
-        val sensors = getSystemService(SensorManager::class.java)
-        sensors.getDefaultSensor(Sensor.TYPE_LIGHT)?.let { sensors.registerListener(eye, it, SensorManager.SENSOR_DELAY_NORMAL) }
     }
 
-    override fun onPause() {
-        getSystemService(SensorManager::class.java).unregisterListener(eye)
-        super.onPause()
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // The tablet's own clock and battery, over the app's colours, turn light or dark with them.
+        enableEdgeToEdge()
     }
 
     private fun has(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
@@ -154,12 +150,11 @@ class MainActivity : ComponentActivity() {
             Need.NOTIFICATIONS -> if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else return
             Need.BATTERY -> return show(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri()))
         }
-        // Refused for good, Android no longer asks: its settings page is the only way.
-        val asked = getPreferences(MODE_PRIVATE)
-        if (asked.getBoolean(need.name, false) && permissions.none(::shouldShowRequestPermissionRationale)) {
-            return show(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
-        }
-        asked.edit { putBoolean(need.name, true) }
+        ask(permissions)
+    }
+
+    private fun ask(permissions: Array<String>) {
+        askedAt = SystemClock.elapsedRealtime()
         asking.launch(permissions)
     }
 
@@ -218,6 +213,7 @@ class MainActivity : ComponentActivity() {
                 // Not this screen's scope: the answer comes once, and turning the tablet must not lose it.
                 val work = app.scope.async { app.pairWith(link) }
                 work.invokeOnCompletion { e ->
+                    if (e != null) logged(e)
                     runOnUiThread {
                         busy = false
                         problem = e?.let(::said)
@@ -231,7 +227,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        LaunchedEffect(Unit) { if (!camera.value && packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) asking.launch(arrayOf(Manifest.permission.CAMERA)) }
         PairScreen(
             busy, problem,
             if (camera.value) { modifier ->
@@ -245,6 +240,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             } else null,
+            if (packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) ({ ask(arrayOf(Manifest.permission.CAMERA)) }) else null,
             pair,
         )
     }
@@ -255,6 +251,14 @@ class MainActivity : ComponentActivity() {
         e is OllieApiException && e.status == 404 -> "This server cannot pair tablets yet"
         e is OllieException -> "No answer from the server"
         else -> "Pairing failed"
+    }
+
+    // Without the messages: one about an answer that cannot be read may quote the secret in it.
+    // Each cause by itself, since Android cuts a long entry short.
+    private fun logged(e: Throwable) = generateSequence(e) { it.cause }.take(5).forEachIndexed { i, cause ->
+        val answer = (cause as? OllieApiException)?.let { " ${it.status} ${it.code}" }.orEmpty()
+        val at = cause.stackTrace.take(25).joinToString("") { "\n    at $it" }
+        Log.e("Cab", "${if (i == 0) "Pairing failed" else "Caused by"}: ${cause.javaClass.name}$answer$at")
     }
 
     @Composable
@@ -276,11 +280,20 @@ class MainActivity : ComponentActivity() {
         val doing = remember(cab) {
             object : Doing {
                 override fun act(action: Action, said: String) {
-                    lifecycleScope.launch {
-                        done = try {
-                            cab.act(action) to said
+                    // Not this screen's scope: closing the app just after pressing must not lose it.
+                    val work = app.scope.async {
+                        try {
+                            cab.act(action)
                         } catch (e: IOException) {
                             Log.e("Cab", "An action could not be saved", e)
+                            throw e
+                        }
+                    }
+                    // Said only once it is on the disk.
+                    lifecycleScope.launch {
+                        done = try {
+                            work.await() to said
+                        } catch (_: IOException) {
                             null to "Not saved. The tablet's storage may be full."
                         }
                     }
@@ -288,7 +301,7 @@ class MainActivity : ComponentActivity() {
 
                 override fun checkCall(now: TripNow, status: CallStatus, reason: String?, eta: Instant?) {
                     val at = app.truck.value
-                    act(checkCall(now, status, reason, eta, app.now(), at.lat, at.lng), "Check call sent")
+                    act(checkCall(now, status, reason, eta, app.now(), at.lat, at.lng), "Check call saved")
                 }
 
                 override fun now(): Instant = app.now()
@@ -323,5 +336,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private companion object {
+        /** Milliseconds: nobody reads and answers a question faster. */
+        const val NO_DIALOG = 400
     }
 }

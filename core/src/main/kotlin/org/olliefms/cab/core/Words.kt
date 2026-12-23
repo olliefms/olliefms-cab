@@ -78,6 +78,11 @@ fun CabState.told(refused: Refused): String {
         is Action.Hours -> "Hours" to null
     }
     val at = stopId?.let { id -> trips.firstNotNullOfOrNull { trip -> trip.stops?.firstOrNull { it.id == id } } }
-    val why = if (refused.code == "tablet-feature-off") "your company switched this off" else refused.reason ?: refused.code
+    val why = when {
+        refused.code == "tablet-feature-off" -> "your company switched this off"
+        // The server's words are for the office, about a trip.
+        refused.code == "on-another-trip" && (action is Action.Hook || action is Action.Drop) -> "a trailer is on another trip"
+        else -> refused.reason ?: refused.code
+    }
     return listOfNotNull(what, at?.let { "at ${it.place.ifBlank { it.name }}" }, "not taken").joinToString(" ") + (why?.let { ": $it" } ?: "")
 }
