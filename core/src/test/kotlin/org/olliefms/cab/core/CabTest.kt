@@ -26,6 +26,7 @@ import org.olliefms.sdk.OllieJson
 import org.olliefms.sdk.Opt
 import org.olliefms.sdk.models.TabletHealth
 import org.olliefms.sdk.models.Trip
+import org.olliefms.sdk.orNull
 
 class CabTest {
     private var trips = listOf(trip("t", "in_transit", stop("a", 1), stop("b", 2)))
@@ -398,7 +399,7 @@ class CabTest {
     fun `a rest under way keeps its beginning, and one in doubt starts anew`() {
         val began = "2026-12-23T13:00:00Z"
         val rest = HoursLeft("d", "Dale", 180, 240, 1_800, "off_duty", began, null, time.stamp())
-        fun HoursLeft.since(status: String, drive: Long, shift: Long, cycle: Long) = enter(status, drive, shift, cycle, time).hours.restingSince
+        fun HoursLeft.since(status: String, drive: Long, shift: Long, cycle: Long) = enter(status, drive, shift, cycle, time).hours.restingSince.orNull()
         assertEquals(began, rest.since("off_duty", 660, 840, 1_800))
         assertEquals("2026-12-23T12:00:00Z", rest.copy(restingSince = "2026-12-23T12:00:00Z").since("off_duty", 660, 840, 1_800))
         // Rounded to five minutes.
@@ -465,13 +466,17 @@ class CabTest {
         trips = listOf(trip("t", "in_transit", stop("a", 1)))
         assertEquals(listOf("trips", "tips"), read())
         assertEquals(1, cab.state.value.now!!.stops.size)
-        versions = versions(trip = 2, tips = 2)
+        // The same place, entered anew: its tips name another stop.
+        versions = versions(trip = 3)
+        trips = listOf(trip("t", "in_transit", stop("a", 1).copy(id = "a2")))
+        assertEquals(listOf("trips", "tips"), read())
+        versions = versions(trip = 3, tips = 2)
         assertEquals(listOf("tips"), read())
-        versions = versions(trip = 2, tips = 2, crew = 2)
+        versions = versions(trip = 3, tips = 2, crew = 2)
         assertEquals(listOf("me"), read())
-        versions = versions(trip = 2, tips = 2, crew = 2, equipment = 2)
+        versions = versions(trip = 3, tips = 2, crew = 2, equipment = 2)
         assertEquals(listOf("equipment"), read())
-        versions = versions(trip = 2, tips = 2, crew = 2, equipment = 2, choices = 2)
+        versions = versions(trip = 3, tips = 2, crew = 2, equipment = 2, choices = 2)
         assertEquals(listOf("me", "trips", "equipment", "tips"), read())
     }
 
@@ -498,8 +503,14 @@ class CabTest {
         val cab = cab()
         cab.sync()
         assertNull(cab.state.value.now)
+        assertEquals("Dale Harris", cab.state.value.self.roster.single().name)
+        // Someone else gets in as the trips cannot be read.
+        self = self.replace("Dale Harris", "Ana Ruiz")
+        versions = versions(crew = 2)
+        cab.sync()
         tripsDown = false
         cab.sync()
+        assertEquals("Ana Ruiz", cab.state.value.self.roster.single().name)
         assertEquals("a", cab.state.value.now?.current?.id)
         reads.clear()
         cab.act(Action.Arrive("t", "a", time.toString()))
@@ -619,6 +630,10 @@ class CabTest {
         cab.sync()
         assertEquals("a", cab.state.value.now?.current?.id)
         assertEquals(listOf("5312"), cab.state.value.trailers.map { it.unit })
+        tripsDown = true
+        office = listOf("77")
+        cab.sync()
+        assertEquals(listOf("77"), cab.state.value.trailers.map { it.unit })
     }
 
     @Test

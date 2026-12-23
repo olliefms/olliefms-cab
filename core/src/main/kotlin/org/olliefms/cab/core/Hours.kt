@@ -5,6 +5,8 @@ import java.time.Instant
 import kotlinx.serialization.Serializable
 import org.olliefms.sdk.models.HosAvailable
 import org.olliefms.sdk.models.HosHoursCreate
+import org.olliefms.sdk.orAbsent
+import org.olliefms.sdk.orNull
 
 /** What a driver has left, for planning only: never a log or a record of duty status. Minutes; null when not known. */
 @Serializable
@@ -46,7 +48,7 @@ fun HoursLeft.enter(status: String, drive: Long, shift: Long, cycle: Long, at: I
         HosHoursCreate(
             driverId = driverId, asOf = at.stamp(), status = status, driveMinutes = drive, windowMinutes = shift, cycleMinutes = cycle,
             // The office's clock may be ahead of this one.
-            restingSince = since?.let { minOf(it, at).stamp() },
+            restingSince = since?.let { minOf(it, at).stamp() }.orAbsent(),
         ),
     )
 }
@@ -78,6 +80,6 @@ internal fun List<HoursLeft>.crew(self: TabletSelf, waiting: List<Queued>): List
 internal fun HoursLeft.with(entered: Action.Hours): HoursLeft = entered.hours.let {
     copy(
         drive = it.driveMinutes, shift = it.windowMinutes, cycle = it.cycleMinutes, status = it.status,
-        asOf = it.asOf, restingSince = it.restingSince, readAt = it.asOf,
+        asOf = it.asOf, restingSince = it.restingSince.orNull(), readAt = it.asOf,
     )
 }

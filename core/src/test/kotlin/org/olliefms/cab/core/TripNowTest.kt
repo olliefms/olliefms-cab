@@ -10,6 +10,7 @@ import org.olliefms.sdk.models.TripStop
 import org.olliefms.sdk.models.TripStopFacility
 import org.olliefms.sdk.models.TripStopFacilityAddress
 import org.olliefms.sdk.models.TripStopFacilityContactsItem
+import org.olliefms.sdk.orNull
 
 fun stop(id: String, position: Long, due: String? = null, arrived: String? = null, left: String? = null, skipped: Boolean = false) =
     TripStop(
@@ -105,7 +106,7 @@ class TripNowTest {
         val eta = noon.plusSeconds(3600)
         fun sent(arrived: String?, status: CallStatus, eta: Instant?) = checkCall(
             TripNow(trip("t", "in_transit", stop("a", 1, arrived = arrived), stop("b", 2))), status, "traffic", eta, noon,
-        ).call.let { listOf(it.status, it.delayReason, it.tripStopId, it.eta) }
+        ).call.let { listOf(it.status, it.delayReason.orNull(), it.tripStopId.orNull(), it.eta.orNull()) }
         assertEquals(listOf("en_route", null, "a", "$eta"), sent(null, CallStatus.ON_SCHEDULE, eta))
         assertEquals(listOf("at_stop", null, "a", null), sent(T1, CallStatus.ON_SCHEDULE, null))
         assertEquals(listOf("delayed", "traffic", "b", "$eta"), sent(T1, CallStatus.DELAYED, eta))

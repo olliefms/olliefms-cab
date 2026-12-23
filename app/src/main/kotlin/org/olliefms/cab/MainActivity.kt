@@ -110,8 +110,10 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { app.cab.collect { if (it is Pairing.Done) CabService.start(this@MainActivity) } }
         }
+        // Known already when the tablet is turned: no flash of another colour.
+        val known = (app.cab.value as? Pairing.Done)?.cab?.state?.value?.self?.brand?.mainColor
         setContent {
-            val main by company.collectAsStateWithLifecycle(null)
+            val main by company.collectAsStateWithLifecycle(known)
             CabTheme(day = light.value ?: !isSystemInDarkTheme(), main) {
                 Root()
             }
