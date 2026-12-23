@@ -20,6 +20,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.olliefms.sdk.OllieApi
 import org.olliefms.sdk.OllieApiException
+import org.olliefms.sdk.OllieAuthException
+import org.olliefms.sdk.OllieException
 import org.olliefms.sdk.OllieJson
 import org.olliefms.sdk.Opt
 import org.olliefms.sdk.RequestOptions
@@ -71,6 +73,13 @@ data class Queued(
     /** When the server first failed on it with a fault of its own. */
     val failingSince: Long? = null,
 )
+
+/** Why the server answers nobody in this company for now; null for any other error. */
+internal fun OllieException.shut(): String? = when ((this as? OllieApiException)?.code ?: (this as? OllieAuthException)?.code) {
+    "company-closed" -> "Company closed"
+    "tenant-suspended" -> "Company suspended"
+    else -> null
+}
 
 /** An action the server would not take, and what it said. */
 @Serializable
@@ -150,6 +159,8 @@ class Outbox(
                     onSent(queued)
                 } catch (e: OllieApiException) {
                     when {
+                        // It works again once the company is opened again, and nothing may be lost until then.
+                        e.shut() != null -> throw e
                         // The server took it before, and what it asks of a repeat has changed since.
                         e.code == "idempotency-mismatch" -> onSent(queued)
                         e.isFinal() || e.isFault() && lasting(queued) -> locked {

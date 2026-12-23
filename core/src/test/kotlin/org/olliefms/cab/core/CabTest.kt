@@ -32,6 +32,9 @@ class CabTest {
     private var trips = listOf(trip("t", "in_transit", stop("a", 1), stop("b", 2)))
     private var down = false
     private var retired = false
+    private var shut: String? = null
+    private var unlocked = true
+    private var asked = 0
     private var tripsDown = false
     private var refusing = false
     private var refusal = "stop-order"
@@ -45,6 +48,8 @@ class CabTest {
                 val path = request.path!!.substringBefore('?')
                 return when {
                     down -> MockResponse().setResponseCode(502)
+                    shut != null && path != "/v1/me" && (path != "/v1/devices/dev/unlock" || !unlocked) -> MockResponse().setResponseCode(403)
+                        .setHeader("Content-Type", "application/problem+json").setBody("""{"type":"https://olliefms.org/problems/$shut","title":"Closed","status":403}""").also { asked++ }
                     path == "/v1/devices/dev/unlock" ->
                         if (retired) MockResponse().setResponseCode(401)
                         else json("""{"token":"olldv_x","expiresAt":"2099-01-01T00:00:00Z"}""")
@@ -691,6 +696,39 @@ class CabTest {
         retired = false
         cab.sync()
         assertFalse(cab.state.value.removed)
+    }
+
+    @Test
+    fun `a closed company is told, and loses nothing the driver did`() = runBlocking {
+        val cab = cab()
+        cab.sync()
+        shut = "company-closed"
+        cab.act(Action.Arrive("t", "a", time.toString()))
+        cab.act(Action.Depart("t", "a", time.toString()))
+        time = time.plusSeconds(10)
+        asked = 0
+        cab.sync()
+        val s = cab.state.value
+        assertEquals("Company closed", s.shut)
+        assertEquals(1, asked, "one question a turn, however much there is to send")
+        assertEquals(2, s.waiting)
+        assertEquals(null, s.refused)
+        assertEquals("Truck 1208" to "Company closed", summary(s, time))
+        assertTrue(s.online && !s.removed)
+
+        // Started again while closed, it may not even sign in, and that is no reason to ask for pairing.
+        unlocked = false
+        val again = cab()
+        again.load()
+        again.sync()
+        assertEquals("Company closed", again.state.value.shut)
+        assertEquals(2, again.state.value.waiting)
+        assertFalse(again.state.value.removed)
+
+        shut = null
+        cab.sync()
+        assertEquals(null, cab.state.value.shut)
+        assertEquals(0, cab.state.value.waiting)
     }
 
     @Test

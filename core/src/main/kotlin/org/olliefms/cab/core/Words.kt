@@ -76,6 +76,7 @@ fun summary(state: CabState, now: Instant): Pair<String, String> {
     val stop = trip?.current
     val truck = state.self.truck?.unitNumber?.let { "Truck $it" } ?: "OllieFMS Cab"
     if (state.removed) return truck to "Not paired"
+    state.shut?.let { return truck to it }
     if (stop == null) return truck to state.idle()
     val arrived = stop.arrivedAt()
     val eta = state.eta(stop, now, driving = false)

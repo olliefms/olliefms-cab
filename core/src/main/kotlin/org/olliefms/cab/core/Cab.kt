@@ -62,6 +62,8 @@ data class CabState(
     val online: Boolean = true,
     /** The office took this tablet off its truck: it must be paired again. */
     val removed: Boolean = false,
+    /** What to say when the company is closed or suspended: the tablet stays paired and keeps all it has to send. */
+    val shut: String? = null,
     /** The oldest action the server would not take and nobody has dismissed. */
     val refused: Refused? = null,
     val miles: Miles? = null,
@@ -79,6 +81,8 @@ data class CabState(
     val logo: File? = null,
 ) {
     val now: TripNow? get() = TripNow.of(trips)
+
+    internal val answered: Boolean get() = online && !removed && shut == null
 
     /** "162 mi left", or "1.4 mi left" when close; null when it is not known or too old to trust. */
     fun milesTo(stop: TripStop, now: Instant): String? =
@@ -243,7 +247,7 @@ class Cab(
             val usual = if (onScreen() || state.waiting > 0) 60_000L else 300_000L
             val next = outbox.nextIn()
             val wait = when {
-                state.removed -> 300_000L
+                state.removed || state.shut != null -> 300_000L
                 next == null || !state.online -> usual
                 // Just past the time left for Undo, or what the server asked for; longer each time something stops it.
                 else -> maxOf(next + 500, if (failures > 0) 9_000L shl failures.coerceAtMost(5) else 0).coerceAtMost(usual)
@@ -256,10 +260,10 @@ class Cab(
     suspend fun sync(miles: Boolean = false) {
         syncing.withLock {
             read()
-            if (mutable.value.run { online && !removed }) sendHealth()
+            if (mutable.value.answered) sendHealth()
         }
         // Last, with the screen up to date: the routing service can be slow.
-        if (miles && mutable.value.run { online && !removed }) readWay(known.trips)
+        if (miles && mutable.value.answered) readWay(known.trips)
     }
 
     private suspend fun read() {
@@ -268,6 +272,7 @@ class Cab(
             try {
                 outbox.flush()
             } catch (e: OllieException) {
+                if (e.shut() != null) throw e
                 stopped = e
             }
             // Even when sending stopped: one action in trouble must not leave the trip out of date.
@@ -314,12 +319,15 @@ class Cab(
             self.brand?.logo?.let { if (logos.wants(it)) fetch.trySend(Unit) } ?: logos.only(emptySet())
             failures = if (stopped == null) 0 else failures + 1
             turns.value++
-            mutable.update { it.copy(online = stopped == null || stopped is OllieApiException, removed = false) }
+            mutable.update { it.copy(online = stopped == null || stopped is OllieApiException, removed = false, shut = null) }
         } catch (e: OllieAuthException) {
-            mutable.update { it.copy(online = e.status == 401, removed = e.status == 401) }
+            val removed = e.status == 401
+            val shut = e.shut()
+            mutable.update { it.copy(online = removed || shut != null, removed = removed, shut = shut ?: it.shut.takeUnless { removed }) }
         } catch (e: OllieException) {
             failures++
-            mutable.update { it.copy(online = e is OllieApiException) }
+            // Without an answer, it is as it was.
+            mutable.update { it.copy(online = e is OllieApiException, shut = if (e is OllieApiException) e.shut() else it.shut) }
         } catch (e: IOException) {
             // The disk: what is shown stays, and a later turn tries again.
             failures++
@@ -403,7 +411,8 @@ class Cab(
     // One the server cannot give leaves the rest as good as they are.
     private suspend fun <T> part(old: T, read: suspend () -> T): T = try {
         read()
-    } catch (_: OllieApiException) {
+    } catch (e: OllieApiException) {
+        if (e.shut() != null) throw e
         old
     } catch (_: OllieResponseException) {
         old
@@ -432,7 +441,7 @@ class Cab(
         val miles = byRoad ?: plan?.takeIf { p -> p.warnings.none { it.code == HosPlanWarningsItemCodeValues.PROGRESS_ESTIMATED } }
             ?.stops?.firstOrNull()?.takeIf { it.tripStopId == stopId }?.miles
         mutable.update {
-            it.copy(miles = byRoad?.let { left -> Miles(stopId, left, at) }, estimate = miles?.let { left -> estimate(stopId, left, at, plan) })
+            it.copy(miles = byRoad?.let { left -> Miles(stopId, left, at) }, estimate = miles?.let { left -> estimate(stopId, left, null, at, plan) })
         }
     }
 
