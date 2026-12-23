@@ -59,7 +59,7 @@ fun summary(state: CabState, now: Instant): Pair<String, String> {
     if (state.removed) return truck to "Not paired"
     if (stop == null) return truck to "No trip"
     val arrived = stop.arrivedAt()
-    val eta = stop.etaAt()
+    val eta = state.eta(stop, now, driving = false)
     return stop.place.ifBlank { stop.name } to listOfNotNull(
         if (arrived != null) "Arrived ${clock(arrived, stop.timezone, now)}" else eta?.let { "ETA ${clock(it, stop.timezone, now)}" },
         stop.appointment(now)?.let { "Appt $it" },

@@ -183,12 +183,41 @@ class ScreensTest {
 
     private fun late(name: String) {
         val at = Instant.parse("2026-12-23T21:50:00Z")
-        show { DrivingScreen(state().copy(estimate = Estimate("2", at, now)), now) }
+        show { DrivingScreen(state().copy(estimate = Estimate("2", at)), now) }
         compose.onNodeWithText("3:50 PM").assertExists()
         compose.onNodeWithText("3:30 PM").assertExists()
         compose.onNodeWithText("20 min late").assertExists()
         picture(name)
     }
+
+    @Test
+    fun `a check call tells the office the ETA it shows`() {
+        val at = Instant.parse("2026-12-23T21:50:20Z")
+        show { StoppedScreen(state().copy(estimate = Estimate("2", at)), now, doing) }
+        press("Check call")
+        press("Send")
+        assertEquals(listOf(CallStatus.ON_SCHEDULE, null, Instant.parse("2026-12-23T21:51:00Z")), did.single())
+    }
+
+    private fun crowded(name: String) {
+        val s = state()
+        val trip = s.trips.single()
+        val stops = trip.stops!!.map {
+            it.copy(
+                name = "Halden Paper and Packaging Distribution Center", appointmentStart = "2026-12-24T10:00:00-06:00", appointmentEnd = "2026-12-24T14:00:00-06:00",
+                facility = it.facility.copy(address = it.facility.address.copy(line1 = "12400 Northeast Martin Luther King Junior Boulevard", line2 = "Building 14")),
+            )
+        }
+        show { DrivingScreen(s.copy(trips = listOf(trip.copy(stops = stops))), now) }
+        picture(name)
+    }
+
+    @Test
+    fun `driving to a long name and address`() = crowded("driving-crowded")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `driving to a long name and address beside a GPS app`() = crowded("driving-crowded-split")
 
     @Test
     fun `running late by where the truck is, whatever was said before`() = late("driving-late")

@@ -91,7 +91,8 @@ class MainActivity : ComponentActivity() {
     private var askedAt = 0L
     private val asking = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
         // Refused for good, Android answers by itself, faster than a person can: its settings page is the only way.
-        val refused = answers.isNotEmpty() && answers.values.none { it }
+        // Any of them: with only the approximate place allowed, the exact one is still refused.
+        val refused = answers.values.any { !it }
         if (refused && SystemClock.elapsedRealtime() - askedAt < NO_DIALOG && answers.keys.none(::shouldShowRequestPermissionRationale)) {
             show(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
         }
@@ -340,6 +341,6 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         /** Milliseconds: nobody reads and answers a question faster. */
-        const val NO_DIALOG = 400
+        const val NO_DIALOG = 600
     }
 }

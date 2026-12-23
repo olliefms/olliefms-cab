@@ -16,7 +16,7 @@ import java.time.Instant
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.appointment
 import org.olliefms.cab.core.clock
-import org.olliefms.cab.core.etaAt
+import org.olliefms.cab.core.eta
 import org.olliefms.cab.core.kind
 import org.olliefms.cab.core.lateBy
 import org.olliefms.cab.core.span
@@ -58,18 +58,17 @@ fun DrivingScreen(state: CabState, now: Instant, parked: (() -> Unit)? = null) {
         val miles = state.milesTo(stop, now)
         Column {
             Words(stop.kind, if (narrow) 26 else 30, color = p.dim, weight = FontWeight.Bold)
-            Words(stop.name, if (narrow) 40 else 68, lines = if (parked == null && narrow) 2 else 1)
+            Words(stop.name, if (narrow) 40 else 68, lines = if (parked == null) 2 else 1)
             if (stop.street.isNotBlank()) Words(stop.street, if (narrow) 30 else 48, weight = FontWeight.Bold, lines = if (parked == null) 2 else 1)
             if (stop.town.isNotBlank()) Words(stop.town, if (narrow) 30 else 48, weight = FontWeight.Bold)
         }
-        // From where the truck is, before what somebody said earlier.
-        val arrives = state.arrives(stop, now) ?: stop.etaAt()
+        val arrives = state.eta(stop, now, driving = true)
         val margin = margin(arrives?.let(stop::lateBy))
         val full = parked == null
         // Side by side, each with what it means under it.
         val due: @Composable (Modifier) -> Unit = { modifier ->
             stop.appointment(now)?.let {
-                val size = if (narrow) (if (full) 60 else 46) else if (it.length > 12) 60 else if (full) 110 else 92
+                val size = if (narrow) (if (it.length > 12) 38 else if (full) 60 else 46) else if (it.length > 12) 60 else if (full) 110 else 92
                 Column(modifier) {
                     Fact("Appointment", it, size, lines = 2)
                     if (margin != null) Words(margin.first, if (narrow) 34 else 52, color = margin.second)
