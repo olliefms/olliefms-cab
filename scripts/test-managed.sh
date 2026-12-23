@@ -14,6 +14,9 @@ say() { echo "== $*"; }
 fail() {
   echo "FAILED: $*"
   adb shell dumpsys activity services $CAB | head -60 || true
+  adb emu geo fix -90.0 35.0 || true
+  adb shell settings get secure location_mode || true
+  adb shell dumpsys location | head -80 || true
   adb logcat -d -t 300 -s Cab:V ActivityManager:W AndroidRuntime:E DevicePolicyManager:V || true
   exit 1
 }
@@ -43,6 +46,9 @@ adb install $APK/debug/app-debug.apk
 adb install $APK/androidTest/debug/app-debug-androidTest.apk
 adb install -t manager/build/outputs/apk/debug/manager-debug.apk
 adb shell dpm set-device-owner $MANAGER/.Admin
+
+# From Android 11 on, the policy switches location on.
+[ "$SDK" -ge 30 ] || adb shell settings put secure location_mode 3
 
 say "Pairing"
 adb shell am instrument -w -e class "$CAB.RealAndroidTest#pairsKeepsItsSecretReadsItsTripAndSendsWhatTheDriverDoes" \

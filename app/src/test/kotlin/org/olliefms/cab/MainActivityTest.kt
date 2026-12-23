@@ -8,6 +8,7 @@ import android.os.Looper
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,7 +30,8 @@ class MainActivityTest {
             val activity = screen.get()
             assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             fun look(): Pair<Int, Boolean> {
-                shadowOf(Looper.getMainLooper()).idle()
+                // Past the next frame, in which the new colours are drawn.
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
                 val view = activity.window.decorView
                 val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
                 view.draw(Canvas(picture))
