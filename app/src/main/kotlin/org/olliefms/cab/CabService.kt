@@ -76,6 +76,7 @@ class CabService : Service() {
     private val powered = MutableStateFlow(false)
     private val health = MutableStateFlow<TabletHealth?>(null)
     private var sensing: Duration? = null
+    // The last one worth believing: a rough one must not keep an old place alive.
     private var lastFix: Duration? = null
     private var begun = false
     private var awake: PowerManager.WakeLock? = null
@@ -159,7 +160,7 @@ class CabService : Service() {
         val driving = gate.tick(now)
         app.driven(driving)
         val on = allowed(this) && LocationManagerCompat.isLocationEnabled(getSystemService(LocationManager::class.java))
-        val fresh = lastFix?.let { now - it < maxOf(60.seconds, (sensing ?: Duration.ZERO) * 3) } == true
+        val fresh = lastFix?.let { now - it < maxOf(90.seconds, (sensing ?: Duration.ZERO) * 3) } == true
         app.truck.update {
             val seen = it.copy(driving = driving, lost = gate.lost(now), on = on, located = on && fresh, paused = paused())
             if (seen.located) seen else seen.copy(lat = null, lng = null)
@@ -211,11 +212,13 @@ class CabService : Service() {
     private fun onFix(fix: Location) {
         val at = fix.elapsedRealtimeNanos.nanoseconds
         val driving = gate.fix(if (fix.hasSpeed()) fix.speed * MPH else null, at)
-        lastFix = at
         // A fix from phone masts or Wi-Fi has neither, and carries the tablet's own clock.
         if (fix.hasSpeed() && fix.hasAltitude()) app.satelliteTime(fix.time, at.inWholeMilliseconds)
         val believed = fixes.believe(if (fix.hasAccuracy()) fix.accuracy.toDouble() else null, at)
-        if (believed) app.truck.update { it.copy(lat = fix.latitude, lng = fix.longitude) }
+        if (believed) {
+            lastFix = at
+            app.truck.update { it.copy(lat = fix.latitude, lng = fix.longitude) }
+        }
         refresh()
 
         val cab = cab ?: return

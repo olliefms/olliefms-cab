@@ -29,6 +29,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import java.io.File
 import java.time.Instant
 import org.olliefms.cab.core.Action
@@ -139,8 +141,12 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
 @Composable
 private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing) {
     val current = trip.current ?: return
-    // Any stop can be looked at; when the truck goes on to the next one, that one shows.
-    var picked by rememberSaveable(current.id) { mutableStateOf(current.id) }
+    // Any stop can be looked at. The current one shows again when the truck goes on, or when the
+    // app was out of sight: a drive behind a GPS app may lie between.
+    var picked by remember(current.id) { mutableStateOf(current.id) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { picked = current.id }
+    // The list moves under the finger: the second tap of two must not pick another stop.
+    val once = rememberOnce(400)
     val stop = trip.stops.find { it.id == picked } ?: current
     val page: @Composable (Modifier) -> Unit = { StopPage(state, trip, stop, now, doing, { id -> picked = id }, it) }
     if (LocalNarrow.current) return page(Modifier.fillMaxSize())
@@ -155,7 +161,7 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
                 val left = s.actualDeparture != null
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (s == stop) p.card else p.back)
-                        .selectable(s == stop, role = Role.Tab) { picked = s.id }
+                        .selectable(s == stop, role = Role.Tab) { once { picked = s.id } }
                         .padding(horizontal = 16.dp, vertical = 13.dp),
                 ) {
                     val ink = if (left) p.dim else p.ink
@@ -255,13 +261,13 @@ private fun Turn(stops: List<TripStop>, stop: TripStop, look: (String) -> Unit) 
 
 private const val ONCE = 1_000L
 
-/** Runs what it is given, but not within a second of the last. */
+/** Runs what it is given, but not within [gap] milliseconds of the last. */
 @Composable
-internal fun rememberOnce(): (() -> Unit) -> Unit {
-    var pressed by remember { mutableLongStateOf(-ONCE) }
+internal fun rememberOnce(gap: Long = ONCE): (() -> Unit) -> Unit {
+    var pressed by remember { mutableLongStateOf(-gap) }
     return { run ->
         val at = SystemClock.uptimeMillis()
-        if (at - pressed >= ONCE) {
+        if (at - pressed >= gap) {
             pressed = at
             run()
         }

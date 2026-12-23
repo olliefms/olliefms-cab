@@ -1,5 +1,10 @@
 package org.olliefms.cab
 
+import android.os.SystemClock
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import org.olliefms.cab.ui.LocalNarrow
@@ -283,9 +288,14 @@ class ScreensTest {
         assertEquals("3", did.single())
         picture("trip-other")
         press("Cumberland Grocers")
+        compose.onAllNodesWithText("Cumberland Grocers").assertCountEquals(1)
+        SystemClock.sleep(500)
+        press("Cumberland Grocers")
+        compose.onAllNodesWithText("Cumberland Grocers").assertCountEquals(2)
         press("Current stop")
         press("Arrive")
         assertEquals("the second of two quick taps", 1, did.size)
+        SystemClock.sleep(500)
         press("Ridgeway Packaging")
         compose.onNodeWithText("Left").assertExists()
         picture("trip-left")
@@ -294,6 +304,20 @@ class ScreensTest {
         compose.waitForIdle()
         compose.onNodeWithText("Arrive").assertExists()
         compose.onAllNodesWithText("Tolliver Foods").assertCountEquals(2)
+    }
+
+    @Test
+    fun `the current stop shows again once the app was out of sight`() {
+        val owner = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry(this)
+        }
+        compose.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
+        show { CompositionLocalProvider(LocalLifecycleOwner provides owner) { StoppedScreen(state(), now, doing) } }
+        press("Tolliver Foods")
+        compose.onNodeWithText("Current stop").assertExists()
+        compose.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.CREATED }
+        compose.waitForIdle()
+        compose.onNodeWithText("Arrive").assertExists()
     }
 
     @Test

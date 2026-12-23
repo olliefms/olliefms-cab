@@ -74,9 +74,9 @@ class MotionTest {
     }
 
     @Test
-    fun `a stop is told when it starts, just over two minutes in, and when it ends`() {
+    fun `a stop is told when it starts, twice in the first minutes, and when it ends`() {
         val times = kept(TabletChoices(), off = false, until = 1260, step = 5) { it in 60..<1200 == false }
-        assertEquals(listOf(60, 185, 485, 785, 1085, 1200), times.filter { it in 60..1200 })
+        assertEquals(listOf(60, 185, 260, 560, 860, 1160, 1200), times.filter { it in 60..1200 })
     }
 
     @Test
@@ -89,12 +89,16 @@ class MotionTest {
         assertTrue(fixes.believe(null, 75.seconds))
         assertTrue(fixes.believe(290.0, 90.seconds))
         assertFalse(fixes.believe(1_500.0, 95.seconds))
+        // A poor receiver is not held to one lucky fix.
+        assertTrue(fixes.believe(45.0, 100.seconds))
+        assertTrue(fixes.believe(60.0, 105.seconds))
+        assertFalse(fixes.believe(200.0, 110.seconds))
     }
 
     @Test
     fun `off the charger the company's choice sets the pace`() {
         val less = kept(TabletChoices(), off = true, until = 3000) { it < 660 || it >= 2940 }
-        assertEquals(listOf(0, 60, 360, 660, 840, 2640, 2940, 3000), less)
+        assertEquals(listOf(0, 60, 360, 660, 840, 900, 2700, 2940, 3000), less)
         assertEquals(4, kept(TabletChoices(locationOffCharger = "normal", locationSeconds = 20), off = true, until = 60, step = 5) { true }.size)
         assertTrue(kept(TabletChoices(locationOffCharger = "paused"), off = true, until = 600) { true }.isEmpty())
     }
