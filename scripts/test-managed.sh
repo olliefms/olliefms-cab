@@ -45,7 +45,12 @@ adb uninstall $CAB.test >/dev/null 2>&1 || true
 adb install $APK/debug/app-debug.apk
 adb install $APK/androidTest/debug/app-debug-androidTest.apk
 adb install -t manager/build/outputs/apk/debug/manager-debug.apk
-adb shell dpm set-device-owner $MANAGER/.Admin
+# Just after it starts, Android 16 now and then takes itself to have accounts, and refuses.
+for n in $(seq 12); do
+  adb shell dpm set-device-owner $MANAGER/.Admin && break
+  [ "$n" -lt 12 ] || { adb shell dumpsys account | head -40; fail "it cannot be managed"; }
+  sleep 5
+done
 adb shell appops set $MANAGER android:mock_location allow
 
 # From Android 11 on, the policy switches location on.
