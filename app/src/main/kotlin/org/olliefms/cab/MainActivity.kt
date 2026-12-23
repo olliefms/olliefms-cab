@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,7 +43,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.async
@@ -60,6 +62,7 @@ import org.olliefms.cab.core.TripNow
 import org.olliefms.cab.core.checkCall
 import org.olliefms.cab.core.clock
 import org.olliefms.cab.core.place
+import org.olliefms.cab.core.told
 import org.olliefms.cab.ui.CabTheme
 import org.olliefms.cab.ui.Doing
 import org.olliefms.cab.ui.DrivingScreen
@@ -68,6 +71,7 @@ import org.olliefms.cab.ui.LocalPalette
 import org.olliefms.cab.ui.Need
 import org.olliefms.cab.ui.Notice
 import org.olliefms.cab.ui.PairScreen
+import org.olliefms.cab.ui.Press
 import org.olliefms.cab.ui.Scanner
 import org.olliefms.cab.ui.SetupScreen
 import org.olliefms.cab.ui.StoppedScreen
@@ -97,9 +101,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // The pairing may be read only after the app is up, and pairing is done on screen.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { app.cab.collect { if (it is Pairing.Done) CabService.start(this@MainActivity) } }
+        }
         setContent {
             CabTheme(day = light.value ?: !isSystemInDarkTheme()) {
-                Box(Modifier.fillMaxSize().safeDrawingPadding()) { Root() }
+                Root()
             }
         }
     }
@@ -160,14 +168,17 @@ class MainActivity : ComponentActivity() {
         val pairing by app.cab.collectAsStateWithLifecycle()
         when (val now = pairing) {
             Pairing.Loading -> Unit
+            Pairing.Stuck -> Words("Cannot read this tablet's pairing yet. If this stays, restart the tablet.", 40, Modifier.padding(40.dp), lines = 6)
             Pairing.None -> Pairs()
             is Pairing.Done -> {
                 val state by now.cab.state.collectAsStateWithLifecycle()
                 val need = needs.value.firstOrNull { it !in later.value }
                 val truck by app.truck.collectAsStateWithLifecycle()
                 when {
+                    // First, so that nothing opens the keyboard on the road.
+                    truck.driving -> Main(now.cab, state, truck)
                     state.removed -> Pairs()
-                    need != null && !truck.driving -> SetupScreen(need, { allow(need) }, { later.value += need })
+                    need != null -> SetupScreen(need, { allow(need) }, { later.value += need })
                     else -> Main(now.cab, state, truck)
                 }
             }
@@ -178,6 +189,8 @@ class MainActivity : ComponentActivity() {
     private fun Pairs() {
         var busy by remember { mutableStateOf(false) }
         var problem by remember { mutableStateOf<String?>(null) }
+        // The camera reads a code many times a second. One that failed is not sent again.
+        var tried by remember { mutableStateOf<PairingLink?>(null) }
         val pair: (PairingLink) -> Unit = { link ->
             if (!busy) {
                 busy = true
@@ -188,6 +201,11 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         busy = false
                         problem = e?.let(::said)
+                        // Nothing answered: the same code may still do.
+                        if (e is OllieException && e !is OllieApiException) lifecycleScope.launch {
+                            delay(5_000)
+                            tried = null
+                        }
                     }
                 }
             }
@@ -198,7 +216,12 @@ class MainActivity : ComponentActivity() {
             if (camera.value) { modifier ->
                 Scanner(modifier) { text ->
                     val link = PairingLink.parse(text)
-                    if (link != null) pair(link) else if (!busy) problem = "Not a pairing code"
+                    if (link == null) {
+                        if (!busy) problem = "Not a pairing code"
+                    } else if (link != tried && !busy) {
+                        tried = link
+                        pair(link)
+                    }
                 }
             } else null,
             pair,
@@ -215,13 +238,14 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Main(cab: Cab, state: CabState, truck: Truck) {
-        val now by produceState(Instant.now()) {
+        val now by produceState(app.now()) {
             while (true) {
-                value = Instant.now()
+                value = app.now()
                 delay(1_000L * (60 - value.epochSecond % 60))
             }
         }
-        var done by remember { mutableStateOf<Pair<String, String>?>(null) }
+        // What was just done, with its key while it can be undone.
+        var done by remember { mutableStateOf<Pair<String?, String>?>(null) }
         LaunchedEffect(done) {
             if (done != null) {
                 delay(8_000)
@@ -231,13 +255,22 @@ class MainActivity : ComponentActivity() {
         val doing = remember(cab) {
             object : Doing {
                 override fun act(action: Action, said: String) {
-                    lifecycleScope.launch { done = cab.act(action) to said }
+                    lifecycleScope.launch {
+                        done = try {
+                            cab.act(action) to said
+                        } catch (e: IOException) {
+                            Log.e("Cab", "An action could not be saved", e)
+                            null to "Not saved. The tablet's storage may be full."
+                        }
+                    }
                 }
 
                 override fun checkCall(now: TripNow, status: CallStatus, reason: String?, eta: Instant?) {
                     val at = app.truck.value
-                    act(checkCall(now, status, reason, eta, Instant.now(), at.lat, at.lng), "Check call sent")
+                    act(checkCall(now, status, reason, eta, app.now(), at.lat, at.lng), "Check call sent")
                 }
+
+                override fun now(): Instant = app.now()
 
                 override fun navigate(stop: TripStop) {
                     val to = listOf(stop.facility.name, stop.place).joinToString(", ")
@@ -248,29 +281,30 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize()) {
             if (!LocalNarrow.current) Bar(state, truck, now)
             else if (!truck.located || truck.paused || !state.online) Words(standing(state, truck).first, 22, Modifier.padding(26.dp, 12.dp, 26.dp, 0.dp), standing(state, truck).second, FontWeight.Bold)
-            if (truck.driving) DrivingScreen(state.now, now)
+            if (truck.driving) {
+                Box(Modifier.weight(1f)) { DrivingScreen(state.now, now) }
+                if (truck.lost) Press("Parked", app::parked, Modifier.fillMaxWidth().padding(26.dp, 0.dp, 26.dp, 22.dp), 104.dp, 36)
+            }
             else StoppedScreen(state, now, doing) {
                 val refused = state.refused
                 val last = done
                 when {
-                    refused != null -> Notice(refused(refused.reason), "OK", cab::dismissRefusal)
-                    last != null -> Notice(last.second, "Undo", {
+                    refused != null -> Notice(state.told(refused), "OK", { lifecycleScope.launch { cab.dismiss(refused) } })
+                    last != null -> Notice(last.second, if (last.first == null) "OK" else "Undo", {
                         done = null
-                        lifecycleScope.launch { cab.undo(last.first) }
+                        last.first?.let { key -> lifecycleScope.launch { if (!cab.undo(key)) done = null to "Already sent" } }
                     })
                 }
             }
         }
     }
 
-    private fun refused(e: OllieApiException): String =
-        if (e.code == "tablet-feature-off") "Not sent: your company switched this off" else "Not taken: ${e.detail ?: e.title ?: e.code}"
-
     /** What to say about location and signal, the worst first. */
     @Composable
     private fun standing(state: CabState, truck: Truck) = LocalPalette.current.let { p ->
         when {
-            !truck.located -> "Location off" to p.warn
+            !truck.on -> "Location off" to p.warn
+            !truck.located -> "No GPS" to p.warn
             truck.paused -> "Location paused" to p.warn
             !state.online -> (if (state.waiting > 0) "No signal, ${state.waiting} to send" else "No signal") to p.warn
             else -> "Location on" to p.good

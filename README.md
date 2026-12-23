@@ -21,7 +21,9 @@ Android 10 or newer, with GPS. The server must have an `https` address.
 2. In OllieFMS, open Settings, Truck tablets, and add a tablet to the truck.
    Scan the code it shows, or type the server's address and the code.
 3. Allow what the app asks for. "Allow all the time" and "Run in the background"
-   let location start again by itself after the tablet restarts.
+   let location start again by itself after the tablet restarts. With a screen
+   lock, Android waits until somebody unlocks the tablet once: use none on a
+   tablet that stays in the truck.
 
 Some makers stop background apps in settings of their own. On Samsung tablets,
 also add OllieFMS Cab under Battery, Never auto sleeping apps.
@@ -29,6 +31,10 @@ also add OllieFMS Cab under Battery, Never auto sleeping apps.
 What the tablet shows, and how often it sends location off its charger, are set
 in OllieFMS for the whole company or for one truck. Points and entries made
 without signal are kept on the tablet and sent later, with their own times.
+
+While the truck moves, the screen shows only the next stop, and no setting
+changes that. If the GPS is lost for five minutes, a "Parked" button lets the
+driver unlock it.
 
 To move a tablet to another truck, retire it in OllieFMS. It then asks for a new
 code. What it had not sent by then is dropped.

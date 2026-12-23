@@ -21,10 +21,9 @@ class OutboxTest {
     private val server = MockWebServer().apply { start() }
     private val dir: File = Files.createTempDirectory("outbox").toFile()
     private var time = Instant.parse("2026-12-23T18:00:00Z")
-    private val refused = mutableListOf<Refused>()
 
     private fun outbox() = Outbox(
-        File(dir, "q"), OllieClient(server.url("/").toString().trimEnd('/'), StaticToken("t")), { time }, onRefused = { refused += it },
+        File(dir, "q"), OllieClient(server.url("/").toString().trimEnd('/'), StaticToken("t")), { time },
     )
 
     @AfterTest
@@ -58,14 +57,18 @@ class OutboxTest {
     }
 
     @Test
-    fun `a refused action is told and does not hold up the next`() = runBlocking {
+    fun `a refused action is kept until dismissed and does not hold up the next`() = runBlocking {
         val box = outbox()
         box.add(arrive("a"), arrive("b"))
         time = time.plusSeconds(8)
         server.enqueue(problem(409, "trip-state"))
         server.enqueue(MockResponse().setResponseCode(503))
         assertFailsWith<OllieException> { box.flush() }
-        assertEquals("a", (refused.single().queued.action as Action.Arrive).stopId)
+        val refused = outbox().refused().single()
+        assertEquals("a", (refused.queued.action as Action.Arrive).stopId)
+        assertEquals("No", refused.reason)
+        outbox().dismiss(refused.queued.key)
+        assertTrue(outbox().refused().isEmpty())
         assertEquals("b", (box.waiting().single().action as Action.Arrive).stopId)
         server.takeRequest()
         val sent = server.takeRequest()
@@ -85,7 +88,7 @@ class OutboxTest {
         repeat(2) { server.enqueue(problem(401, "unauthenticated")) }
         assertFailsWith<OllieException> { box.flush() }
         assertEquals(1, box.waiting().size)
-        assertTrue(refused.isEmpty())
+        assertTrue(box.refused().isEmpty())
     }
 
     @Test
@@ -111,7 +114,38 @@ class OutboxTest {
         server.enqueue(problem(422, "idempotency-mismatch"))
         box.flush()
         assertEquals(listOf(key), sent)
-        assertTrue(box.waiting().isEmpty() && refused.isEmpty())
+        assertTrue(box.waiting().isEmpty() && box.refused().isEmpty())
+    }
+
+    @Test
+    fun `one the server cannot take now waits longer each time, and holds up only its own trip`() = runBlocking {
+        val box = outbox()
+        box.add(arrive("a"), arrive("b"), Action.Arrive("other", "c", "2026-12-23T18:00:00Z"))
+        time = time.plusSeconds(8)
+        server.enqueue(problem(500, "internal"))
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertFailsWith<OllieException> { box.flush() }
+        assertEquals(listOf("/v1/trips/t/stops/a", "/v1/trips/other/stops/c"), List(2) { server.takeRequest().path })
+
+        // Still held: only the other trip's is tried.
+        server.enqueue(problem(404, "not-found"))
+        box.flush()
+        assertEquals("/v1/trips/other/stops/c", server.takeRequest().path)
+
+        time = time.plusSeconds(18)
+        server.enqueue(problem(429, "rate-limited").setHeader("Retry-After", "300"))
+        assertFailsWith<OllieException> { box.flush() }
+        time = time.plusSeconds(290)
+        box.flush()
+        assertEquals(4, server.requestCount)
+
+        // A day of the same fault, and it is set aside for the driver to see.
+        time = time.plusSeconds(86_400)
+        server.enqueue(problem(500, "internal"))
+        server.enqueue(problem(404, "not-found"))
+        box.flush()
+        assertTrue(box.waiting().isEmpty())
+        assertEquals(3, box.refused().size)
     }
 
     @Test

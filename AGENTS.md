@@ -1,13 +1,13 @@
 # Working on OllieFMS Cab
 
 The design record, with the reasons, is https://claude.ai/artifact/RSjKocoLeyRxFaKGvzfuvv
-(CB1 to CB16). The mockups are https://claude.ai/artifact/E1EzY5tept3k6WNaxRMmC8.
+(CB1 to CB18). The mockups are https://claude.ai/artifact/E1EzY5tept3k6WNaxRMmC8.
 
 ## Layout
 
 - `core/`: plain Kotlin with no Android in it, so its tests run anywhere. A rule goes here, not in a screen.
   - `Pairing.kt`: the office's one-time code, scanned or typed.
-  - `Motion.kt`: when the truck counts as driven, which locks the screen.
+  - `Motion.kt`: when the truck counts as driven, which locks the screen. Losing the GPS or restarting never unlocks it.
   - `LocationPlan.kt`: how often to record location, and when to pause.
   - `TripNow.kt`: which trip and stop the truck is on, early or late, and times as shown.
   - `CheckCalls.kt`: what a check call and its new ETA send.

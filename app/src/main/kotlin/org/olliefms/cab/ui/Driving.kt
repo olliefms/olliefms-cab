@@ -63,7 +63,7 @@ fun DrivingScreen(trip: TripNow?, now: Instant) {
         } else {
             if (eta != null) Fact("Arrive", eta, 170)
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                if (appointment != null) Fact("Appointment", appointment, if (eta == null) 110 else 72, Modifier.weight(1f, fill = false))
+                if (appointment != null) Fact("Appointment", appointment, if (eta == null) 110 else 72, Modifier.weight(1f, fill = false), lines = 2)
                 if (margin != null) Fact(margin.first, margin.second, 72, color = margin.third)
             }
         }

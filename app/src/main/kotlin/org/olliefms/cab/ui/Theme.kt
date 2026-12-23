@@ -2,7 +2,12 @@ package org.olliefms.cab.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
@@ -58,13 +63,15 @@ private val Overpass = FontFamily(
 
 /**
  * Lays every screen out on one of two boards, 1280 by 800 or 420 by 800, and
- * scales the board to the room there is. So each screen fits any tablet and any
- * split without scrolling, which a driver should not have to do.
+ * scales the board to the room there is, so that each screen fits any tablet and
+ * any split. Only long notes and the like need more room: see [Rest].
  */
 @Composable
 fun CabTheme(day: Boolean, content: @Composable () -> Unit) {
     val palette = if (day) Day else Night
-    BoxWithConstraints(Modifier.fillMaxSize().background(palette.back)) {
+    // Inside Android's own bars, but not the keyboard, which would shrink the board as it opens.
+    val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    BoxWithConstraints(Modifier.fillMaxSize().background(palette.back).windowInsetsPadding(bars)) {
         val narrow = maxWidth < maxHeight
         val scale = minOf(maxWidth / (if (narrow) 420.dp else 1280.dp), maxHeight / 800.dp).coerceAtLeast(0.3f)
         CompositionLocalProvider(

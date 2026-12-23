@@ -32,6 +32,7 @@ import androidx.core.location.LocationManagerCompat
 import androidx.core.location.LocationRequestCompat
 import java.io.IOException
 import java.time.Instant
+import kotlin.math.abs
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
@@ -48,7 +49,6 @@ import kotlinx.coroutines.launch
 import org.olliefms.cab.core.Cab
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.LocationPlan
-import org.olliefms.cab.core.MotionGate
 import org.olliefms.cab.core.TabletChoices
 import org.olliefms.cab.core.summary
 
@@ -60,19 +60,21 @@ import org.olliefms.cab.core.summary
 class CabService : Service() {
     private val app get() = application as CabApp
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val gate = MotionGate()
+    private val gate get() = app.gate
     private var plan = LocationPlan()
     private var cab: Cab? = null
 
     private var offPowerSince: Duration? = null
     private var sensing: Duration? = null
+    private var lastFix: Duration? = null
+    private var begun = false
     private var awake: PowerManager.WakeLock? = null
     private var shown: Pair<String, String>? = null
 
     private val listener = object : LocationListenerCompat {
         override fun onLocationChanged(location: Location) = onFix(location)
-        override fun onProviderDisabled(provider: String) = app.truck.update { it.copy(located = false) }
-        override fun onProviderEnabled(provider: String) = Unit
+        override fun onProviderDisabled(provider: String) = refresh()
+        override fun onProviderEnabled(provider: String) = refresh()
     }
 
     private val power = object : BroadcastReceiver() {
@@ -96,7 +98,12 @@ class CabService : Service() {
         registerReceiver(power, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let(::onPower)
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
         Restart.watch(this)
+    }
 
+    // Only once in the foreground: Android takes a service that stops before that for a crash.
+    private fun begin() {
+        if (begun) return
+        begun = true
         scope.launch {
             app.cab.collectLatest { pairing ->
                 cab = (pairing as? Pairing.Done)?.cab
@@ -104,16 +111,17 @@ class CabService : Service() {
                 when (pairing) {
                     is Pairing.Done -> follow(pairing.cab)
                     Pairing.None -> stopSelf()
-                    Pairing.Loading -> Unit
+                    Pairing.Loading, Pairing.Stuck -> Unit
                 }
             }
         }
         scope.launch { app.onScreen.collect { sense() } }
         scope.launch {
             while (true) {
+                refresh()
+                // The charger's grace runs out, and the company's choices change.
+                sense()
                 delay(5.seconds)
-                val driving = gate.tick(running())
-                app.truck.update { it.copy(driving = driving, paused = paused()) }
             }
         }
     }
@@ -131,7 +139,21 @@ class CabService : Service() {
         // The permission may have changed since the last start.
         sensing = null
         sense()
+        begin()
         return START_STICKY
+    }
+
+    // What the screens show, from what is known this moment.
+    private fun refresh() {
+        val now = running()
+        val driving = gate.tick(now)
+        app.driven(driving)
+        val on = allowed(this) && LocationManagerCompat.isLocationEnabled(getSystemService(LocationManager::class.java))
+        val fresh = lastFix?.let { now - it < maxOf(60.seconds, (sensing ?: Duration.ZERO) * 3) } == true
+        app.truck.update {
+            val seen = it.copy(driving = driving, lost = gate.lost(now), on = on, located = on && fresh, paused = paused())
+            if (seen.located) seen else seen.copy(lat = null, lng = null)
+        }
     }
 
     private suspend fun follow(cab: Cab): Unit = coroutineScope {
@@ -143,7 +165,7 @@ class CabService : Service() {
     // Location
 
     private fun sense() {
-        val every = LocationPlan.sense(offPowerSince == null, app.onScreen.value)
+        val every = LocationPlan.sense(offPowerFor(), app.onScreen.value, cab?.choices() ?: TabletChoices())
         if (every == sensing || !allowed(this)) return
         val manager = getSystemService(LocationManager::class.java)
         val provider = when {
@@ -169,7 +191,12 @@ class CabService : Service() {
     private fun onFix(fix: Location) {
         val at = fix.elapsedRealtimeNanos.nanoseconds
         val driving = gate.fix(if (fix.hasSpeed()) fix.speed * MPH else null, at)
-        app.truck.update { it.copy(driving = driving, located = true, paused = paused(), lat = fix.latitude, lng = fix.longitude) }
+        lastFix = at
+        // The satellites' time, less how long ago the fix was taken. A second or two is only the fix's own delay.
+        val behind = fix.time + (running() - at).inWholeMilliseconds - System.currentTimeMillis()
+        app.clockBehind = java.time.Duration.ofMillis(if (abs(behind) > CLOCK_OFF) behind else 0)
+        app.truck.update { it.copy(lat = fix.latitude, lng = fix.longitude) }
+        refresh()
 
         val cab = cab ?: return
         // A guess from phone masts, a mile or more wide, would put the truck at stops it passed.
@@ -225,7 +252,7 @@ class CabService : Service() {
     // The notification, which is all that shows of the app behind a GPS or ELD app
 
     private fun tell(state: CabState) {
-        val next = summary(state, Instant.now())
+        val next = summary(state, app.now())
         if (next == shown) return
         shown = next
         getSystemService(NotificationManager::class.java).notify(NOTE, note(next))
@@ -252,7 +279,8 @@ class CabService : Service() {
         unregisterReceiver(power)
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
         awake?.release()
-        app.truck.value = Truck()
+        // Still locked if it was: nothing here now to say the truck has stopped.
+        app.truck.value = Truck(driving = gate.driving, lost = gate.driving)
         scope.cancel()
         super.onDestroy()
     }
@@ -262,13 +290,14 @@ class CabService : Service() {
         private const val NOTE = 1
         private const val MPH = 2.2369363
         private const val ROUGH_METERS = 500f
+        private const val CLOCK_OFF = 60_000L
 
         fun allowed(context: Context): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
         /** Starts it, or does nothing where it may not run yet. Harmless when it already runs. */
         fun start(context: Context) {
-            if (!allowed(context)) return
+            if (!allowed(context) || !(context.applicationContext as CabApp).mayBePaired()) return
             try {
                 ContextCompat.startForegroundService(context, Intent(context, CabService::class.java))
             } catch (e: RuntimeException) {

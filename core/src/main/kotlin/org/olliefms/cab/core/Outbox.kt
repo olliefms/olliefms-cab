@@ -59,18 +59,27 @@ data class Queued(
 )
 
 /** An action the server would not take, and what it said. */
-data class Refused(val queued: Queued, val reason: OllieApiException)
+@Serializable
+data class Refused(val queued: Queued, val code: String? = null, val reason: String? = null)
+
+private val Action.trip: String?
+    get() = when (this) {
+        is Action.Arrive -> tripId
+        is Action.Depart -> tripId
+        is Action.CheckCall -> tripId
+        is Action.Trailers -> null
+    }
 
 /**
  * Keeps what the driver did until the server has it, in order, through restarts
- * and days without signal. One object, in one process, per [directory].
+ * and days without signal. One the server refuses is kept too, until dismissed.
+ * One object, in one process, per [directory].
  */
 class Outbox(
     private val directory: File,
     private val api: OllieApi,
     private val now: () -> Instant = Instant::now,
     private val undoMillis: Long = 8_000,
-    private val onRefused: suspend (Refused) -> Unit = {},
     /** Told of each action the server took, before it leaves the queue. */
     private val onSent: suspend (Queued) -> Unit = {},
 ) {
@@ -80,9 +89,13 @@ class Outbox(
     // The action being sent; written and read with `files` held.
     private var going: String? = null
 
+    // Actions the server could not take just now, by key: how often, and when to ask again.
+    private val held = mutableMapOf<String, Pair<Int, Long>>()
+
     /** Keeps the actions, in order, on disk before it returns. */
     suspend fun add(vararg actions: Action): List<Queued> = locked {
-        var next = (names().lastOrNull()?.substringBefore('.')?.toLong() ?: 0) + 1
+        // Over every file, so that one set aside is never written over.
+        var next = (directory.list().orEmpty().mapNotNull { it.substringBefore('.').toLongOrNull() }.maxOrNull() ?: 0) + 1
         val after = now().toEpochMilli() + undoMillis
         actions.map { action ->
             Queued(UUID.randomUUID().toString(), action, after).also { write(next++, it) }
@@ -99,14 +112,22 @@ class Outbox(
     /** What is waiting, oldest first. */
     suspend fun waiting(): List<Queued> = locked { names().mapNotNull(::read) }
 
+    /** What the server refused, oldest first, until [dismiss]ed. */
+    suspend fun refused(): List<Refused> = locked { names(REFUSED).mapNotNull(::readRefused) }
+
+    suspend fun dismiss(key: String): Unit = locked {
+        names(REFUSED).filter { readRefused(it)?.queued?.key == key }.forEach { File(directory, it).delete() }
+    }
+
     /**
-     * Sends what is due, oldest first. Throws what stopped it, with that action and
-     * those after it kept. One the server refuses is dropped and told to
-     * `onRefused`, so that it does not hold up the rest.
+     * Sends what is due, oldest first. Throws what stopped it, with everything not
+     * sent kept. One the server refuses is set aside, and one it cannot take now
+     * waits longer each time, holding up only its own trip.
      */
     suspend fun flush() = sending.withLock {
+        var trouble: OllieApiException? = null
         while (true) {
-            val (name, queued) = locked { due() } ?: return@withLock
+            val (name, queued) = locked { due() } ?: break
             try {
                 try {
                     send(queued)
@@ -115,19 +136,39 @@ class Outbox(
                     when {
                         // The server took it before, and what it asks of a repeat has changed since.
                         e.code == "idempotency-mismatch" -> onSent(queued)
-                        e.isFinal() -> onRefused(Refused(queued, e))
-                        else -> throw e
+                        e.isFinal() || e.status == 500 && e.type != null && old(queued) -> locked {
+                            save(name.substringBefore('.') + REFUSED, JSON.encodeToString(Refused.serializer(), Refused(queued, e.code, e.detail ?: e.title)))
+                        }
+                        // Not from the server itself, or it no longer knows this tablet: the rest would fare the same.
+                        e.type == null || e.status == 401 -> throw e
+                        else -> {
+                            hold(queued, e)
+                            trouble = trouble ?: e
+                            continue
+                        }
                     }
                 }
                 locked { File(directory, name).delete() }
+                held.remove(queued.key)
             } finally {
                 withContext(NonCancellable) { locked { going = null } }
             }
         }
+        trouble?.let { throw it }
     }
 
-    // The oldest action, if its time has come, marked as going.
+    private fun hold(queued: Queued, e: OllieApiException) {
+        val tries = (held[queued.key]?.first ?: 0) + 1
+        val wait = maxOf(e.retryAfterMillis ?: 0, HOLD_MILLIS shl tries.coerceAtMost(5)).coerceAtMost(MAX_HOLD_MILLIS)
+        held[queued.key] = tries to now().toEpochMilli() + wait
+    }
+
+    // A fault in the server that a day has not mended is not going to be.
+    private fun old(queued: Queued) = now().toEpochMilli() - queued.sendAfter > 86_400_000
+
+    // The oldest action whose time has come and that no earlier one of its trip holds up, marked as going.
     private fun due(): Pair<String, Queued>? {
+        val behind = mutableSetOf<String?>()
         for (name in names()) {
             val queued = read(name)
             if (queued == null) {
@@ -136,7 +177,12 @@ class Outbox(
                 continue
             }
             // A clock set back must not hold an action for hours.
-            if (queued.sendAfter - now().toEpochMilli() in 1..undoMillis) return null
+            val undo = queued.sendAfter - now().toEpochMilli() in 1..undoMillis
+            val hold = held[queued.key]?.let { it.second - now().toEpochMilli() in 1..MAX_HOLD_MILLIS } == true
+            if (undo || hold || queued.action.trip in behind) {
+                behind += queued.action.trip
+                continue
+            }
             going = queued.key
             return name to queued
         }
@@ -158,21 +204,26 @@ class Outbox(
     private fun OllieApiException.isFinal(): Boolean =
         status in 400..499 && status !in setOf(401, 408, 425, 429) && type != null && code != "idempotency-in-progress"
 
-    private fun names(): List<String> =
-        directory.list { _, name -> NAME.matches(name) }.orEmpty().sorted()
+    private fun names(ending: String = WAITING): List<String> =
+        directory.list { _, name -> NAME.matches(name) && name.endsWith(ending) }.orEmpty().sorted()
+
+    private fun readRefused(name: String): Refused? =
+        runCatching { JSON.decodeFromString(Refused.serializer(), File(directory, name).readText()) }.getOrNull()
 
     private fun read(name: String): Queued? =
         runCatching { JSON.decodeFromString(Queued.serializer(), File(directory, name).readText()) }.getOrNull()
 
-    private fun write(number: Long, queued: Queued) {
+    private fun write(number: Long, queued: Queued) =
+        save(number.toString().padStart(12, '0') + WAITING, JSON.encodeToString(Queued.serializer(), queued))
+
+    private fun save(name: String, text: String) {
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Cannot make $directory")
-        val name = number.toString().padStart(12, '0') + ".json"
         val temp = File(directory, "$name.tmp")
         temp.outputStream().use {
-            it.write(JSON.encodeToString(Queued.serializer(), queued).toByteArray())
+            it.write(text.toByteArray())
             it.fd.sync()
         }
-        Files.move(temp.toPath(), File(directory, name).toPath(), StandardCopyOption.ATOMIC_MOVE)
+        Files.move(temp.toPath(), File(directory, name).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         // Not every system can sync a folder: there a power cut may lose the newest action.
         runCatching { FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { it.force(true) } }
     }
@@ -180,7 +231,11 @@ class Outbox(
     private suspend fun <T> locked(run: () -> T): T = withContext(Dispatchers.IO) { files.withLock { run() } }
 
     private companion object {
-        val NAME = Regex("""\d{12}\.json""")
+        const val WAITING = ".json"
+        const val REFUSED = ".refused"
+        const val HOLD_MILLIS = 9_000L
+        const val MAX_HOLD_MILLIS = 600_000L
+        val NAME = Regex("""\d{12}\.(json|refused)""")
         val JSON = Json { ignoreUnknownKeys = true }
     }
 }

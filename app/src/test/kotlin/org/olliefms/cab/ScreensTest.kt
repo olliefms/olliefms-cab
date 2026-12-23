@@ -13,6 +13,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,6 +55,7 @@ class ScreensTest {
         override fun act(action: Action, said: String) { did += action }
         override fun checkCall(now: TripNow, status: CallStatus, reason: String?, eta: Instant?) { did.add(listOf(status, reason, eta)) }
         override fun navigate(stop: TripStop) { did += stop.id }
+        override fun now(): Instant = this@ScreensTest.now
     }
 
     private fun stop(id: String, position: Long, type: String, name: String, city: String, state: String, due: String, eta: String? = null, arrived: String? = null, left: String? = null, notes: String? = null) = TripStop(
@@ -153,6 +155,47 @@ class ScreensTest {
         press("Facility")
         press("Send")
         assertEquals(listOf(CallStatus.DELAYED, "shipper_receiver", null), did.single())
+    }
+
+    // Everything long at once: the button to press must keep its size.
+    private fun full(arrived: Boolean) = state(arrived).let { s ->
+        s.copy(trips = s.trips.map { t ->
+            t.copy(stops = t.stops!!.map {
+                if (it.id != "2") it else it.copy(
+                    name = "Halden Paper and Packaging Distribution Center 14", appointmentEnd = "2026-12-24T01:00:00-06:00",
+                    notes = "Check in at the north gate with the pickup number. Dock 14, back in from the east side. No overnight parking. ".repeat(3) + "Call when empty.",
+                )
+            })
+        })
+    }
+
+    private fun tall(label: String) = assertTrue(compose.onNodeWithText(label).fetchSemanticsNode().size.height.toString(), compose.onNodeWithText(label).fetchSemanticsNode().size.height >= 50)
+
+    private fun crowded(name: String) {
+        show { StoppedScreen(full(true), now, doing) { Notice("Arrival at West Memphis, AR not taken: stops must be done in order", "OK", {}) } }
+        tall("Depart")
+        picture("$name-crowded")
+        repeat(6) { compose.onAllNodesWithText("More").fetchSemanticsNodes().firstOrNull()?.let { press("More") } }
+        compose.onNodeWithText("Back up").assertExists()
+        press("Check call")
+        press("Delayed")
+        tall("Send")
+        picture("$name-crowded-call")
+    }
+
+    @Test
+    fun `everything long at once`() = crowded("wide")
+
+    @Test
+    @Config(qualifiers = "w420dp-h640dp-mdpi")
+    fun `everything long at once beside a GPS app`() = crowded("split")
+
+    @Test
+    fun `two quick taps press once`() {
+        show { StoppedScreen(state(), now, doing) }
+        press("Arrive")
+        press("Arrive")
+        assertEquals(1, did.size)
     }
 
     @Test

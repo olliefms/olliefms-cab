@@ -1,11 +1,11 @@
 package org.olliefms.cab.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,7 +16,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +49,7 @@ interface Doing {
     fun act(action: Action, said: String)
     fun checkCall(now: TripNow, status: CallStatus, reason: String?, eta: Instant?)
     fun navigate(stop: TripStop)
+    fun now(): Instant
 }
 
 private enum class Tab(val label: String) { TRIP("Trip"), CALL("Check call") }
@@ -133,41 +136,58 @@ private const val SHOWN = 7
 private fun StopPage(trip: TripNow, stop: TripStop, now: Instant, doing: Doing, modifier: Modifier) {
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
+    val arrived = stop.arrivedAt()
+    // One button takes the other's place: the second tap of two must not press it.
+    var pressed by remember { mutableLongStateOf(-ONCE) }
+    val once: (() -> Unit) -> Unit = { run ->
+        val at = SystemClock.uptimeMillis()
+        if (at - pressed >= ONCE) {
+            pressed = at
+            run()
+        }
+    }
     Column(modifier, Arrangement.spacedBy(16.dp)) {
-        Column {
-            Words(stop.kind, 24, color = p.dim, weight = FontWeight.Bold)
-            Words(stop.name, if (narrow) 40 else 50, lines = 2)
-            Words(stop.place, 26, weight = FontWeight.SemiBold)
-        }
-        val arrived = stop.arrivedAt()
-        val eta = stop.etaAt()
-        val facts: @Composable (Modifier) -> Unit = { each ->
-            stop.appointment(now)?.let { Fact("Appointment", it, 36, each, lines = 2) }
-            when {
-                arrived != null -> Fact("Arrived", clock(arrived, stop.timezone, now), 36, each)
-                eta != null -> Fact("ETA", clock(eta, stop.timezone, now), 36, each, if ((stop.lateBy(eta) ?: 0) > 0) p.warn else p.good)
+        Rest(16.dp) {
+            Column {
+                Words(stop.kind, 24, color = p.dim, weight = FontWeight.Bold)
+                Words(stop.name, if (narrow) 40 else 50, lines = 2)
+                Words(stop.place, 26, weight = FontWeight.SemiBold)
             }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) { facts(Modifier.weight(1f)) }
-        val notes = listOfNotNull(stop.load?.loadNumber?.let { "Load $it" }, stop.notes, stop.load?.specialInstructions).filter { it.isNotBlank() }
-        if (notes.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.card).padding(18.dp, 14.dp)) {
-                Words(notes.joinToString("\n"), 24, weight = FontWeight.SemiBold, lines = if (narrow) 4 else 6)
+            val eta = stop.etaAt()
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                val each = Modifier.weight(1f)
+                stop.appointment(now)?.let { Fact("Appointment", it, 36, each, lines = 3) }
+                when {
+                    arrived != null -> Fact("Arrived", clock(arrived, stop.timezone, now), 36, each, lines = 2)
+                    eta != null -> Fact("ETA", clock(eta, stop.timezone, now), 36, each, if ((stop.lateBy(eta) ?: 0) > 0) p.warn else p.good, lines = 2)
+                }
             }
-        }
-        Spacer(Modifier.weight(1f))
-        val at = { Instant.now().stamp() }
-        val time = clock(now, stop.timezone, now)
-        val press: @Composable (Modifier) -> Unit = {
-            if (arrived == null) Press("Arrive", { doing.act(Action.Arrive(trip.trip.id, stop.id, at()), "Arrived $time") }, it, 104.dp, 36, main = true)
-            else Press("Depart", { doing.act(Action.Depart(trip.trip.id, stop.id, at()), "Departed $time") }, it, 104.dp, 36, main = true)
+            val notes = listOfNotNull(stop.load?.loadNumber?.let { "Load $it" }, stop.notes, stop.load?.specialInstructions).filter { it.isNotBlank() }
+            if (notes.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.card).padding(18.dp, 14.dp)) {
+                    Words(notes.joinToString("\n"), 24, weight = FontWeight.SemiBold, lines = Int.MAX_VALUE)
+                }
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            press(Modifier.weight(1f))
-            if (arrived == null) Press("Navigate", { doing.navigate(stop) }, Modifier.weight(1f), 104.dp, if (narrow) 26 else 30)
+            val each = Modifier.weight(1f)
+            val tell: (String, (String) -> Action) -> Unit = { said, action ->
+                once {
+                    val at = doing.now()
+                    doing.act(action(at.stamp()), "$said ${clock(at, stop.timezone, at)}")
+                }
+            }
+            if (arrived == null) {
+                Press("Arrive", { tell("Arrived") { Action.Arrive(trip.trip.id, stop.id, it) } }, each, 104.dp, 36, main = true)
+                Press("Navigate", { doing.navigate(stop) }, each, 104.dp, if (narrow) 26 else 30)
+            } else {
+                Press("Depart", { tell("Departed") { Action.Depart(trip.trip.id, stop.id, it) } }, each, 104.dp, 36, main = true)
+            }
         }
     }
 }
+
+private const val ONCE = 1_000L
 
 private val REASONS = listOf(
     "Traffic" to "traffic", "Weather" to "weather", "Breakdown" to "breakdown",
@@ -184,39 +204,41 @@ private fun CallPage(trip: TripNow, now: Instant, send: (CallStatus, String?, In
     var reason by rememberSaveable { mutableStateOf<String?>(null) }
     // Epoch seconds; null while the driver has left the ETA alone.
     var moved by rememberSaveable(trip.ahead?.id) { mutableStateOf<Long?>(null) }
-    Column(Modifier.fillMaxSize(), Arrangement.spacedBy(if (narrow) 10.dp else 16.dp)) {
-        if (!narrow) Words("Check call", 42)
-        val button = if (narrow) 62.dp else 80.dp
-        Choices(listOf(CallStatus.ON_SCHEDULE to "On schedule", CallStatus.DELAYED to "Delayed", CallStatus.PROBLEM to "Problem"), status, if (narrow) 1 else 3, button) { status = it }
-        if (status == CallStatus.DELAYED) {
-            Choices(REASONS.map { (label, word) -> word to if (narrow && word == "shipper_receiver") "Facility" else label }, reason, 3, if (narrow) 60.dp else 72.dp) { reason = it }
-        }
-        val ahead = trip.ahead
-        if (ahead != null) {
-            val eta = moved?.let(Instant::ofEpochSecond) ?: ahead.etaAt()
-            val card = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.card).padding(20.dp, 14.dp)
-            val told: @Composable () -> Unit = {
-                Column {
-                    Words("ETA ${ahead.place.ifBlank { ahead.name }}", 22, color = p.dim, weight = FontWeight.Bold)
-                    Words(eta?.let { clock(it, ahead.timezone, now) } ?: "Not set", 44)
-                    val margin = margin(eta?.let(ahead::lateBy))
-                    if (margin != null) Words(if (margin.first == "On time") "On time" else "${margin.second} ${margin.first.lowercase()}", 22, color = margin.third, weight = FontWeight.Bold)
+    val gap = if (narrow) 10.dp else 16.dp
+    Column(Modifier.fillMaxSize(), Arrangement.spacedBy(gap)) {
+        Rest(gap) {
+            if (!narrow) Words("Check call", 42)
+            val button = if (narrow) 60.dp else 80.dp
+            Choices(listOf(CallStatus.ON_SCHEDULE to "On schedule", CallStatus.DELAYED to "Delayed", CallStatus.PROBLEM to "Problem"), status, if (narrow) 1 else 3, button) { status = it }
+            if (status == CallStatus.DELAYED) {
+                Choices(REASONS.map { (label, word) -> word to if (narrow && word == "shipper_receiver") "Facility" else label }, reason, 3, if (narrow) 60.dp else 72.dp) { reason = it }
+            }
+            val ahead = trip.ahead
+            if (ahead != null) {
+                val eta = moved?.let(Instant::ofEpochSecond) ?: ahead.etaAt()
+                val card = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.card).padding(if (narrow) 14.dp else 20.dp, 14.dp)
+                val told: @Composable () -> Unit = {
+                    Column {
+                        Words("ETA ${ahead.place.ifBlank { ahead.name }}", 22, color = p.dim, weight = FontWeight.Bold)
+                        Words(eta?.let { clock(it, ahead.timezone, now) } ?: "Not set", 44)
+                        val margin = margin(eta?.let(ahead::lateBy))
+                        if (margin != null) Words(if (margin.first == "On time") "On time" else "${margin.second} ${margin.first.lowercase()}", 22, color = margin.third, weight = FontWeight.Bold)
+                    }
+                }
+                val steps: @Composable (Modifier) -> Unit = { each ->
+                    STEPS.forEach { (label, by) ->
+                        Press(label, { moved = moveEta(eta ?: now, by, now).epochSecond }, each, if (narrow) 64.dp else 88.dp, if (narrow) 17 else 25)
+                    }
+                }
+                if (narrow) Column(card, Arrangement.spacedBy(10.dp)) {
+                    told()
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { steps(Modifier.weight(1f)) }
+                } else Row(card, Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    told()
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { steps(Modifier.width(124.dp)) }
                 }
             }
-            val steps: @Composable (Modifier) -> Unit = { each ->
-                STEPS.forEach { (label, by) ->
-                    Press(label, { moved = moveEta(eta ?: now, by, now).epochSecond }, each, if (narrow) 64.dp else 88.dp, if (narrow) 19 else 25)
-                }
-            }
-            if (narrow) Column(card, Arrangement.spacedBy(10.dp)) {
-                told()
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { steps(Modifier.weight(1f)) }
-            } else Row(card, Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                told()
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { steps(Modifier.width(124.dp)) }
-            }
         }
-        Spacer(Modifier.weight(1f))
         Press(
             "Send", { send(status, reason, moved?.let(Instant::ofEpochSecond)) }, Modifier.fillMaxWidth(), if (narrow) 84.dp else 104.dp, 36,
             main = true, enabled = status != CallStatus.DELAYED || reason != null,

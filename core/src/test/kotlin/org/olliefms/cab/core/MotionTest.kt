@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -30,11 +31,39 @@ class MotionTest {
     }
 
     @Test
-    fun `a tunnel keeps it locked, a long loss of signal does not`() {
+    fun `losing the GPS keeps it locked until the driver says parked`() {
         val gate = MotionGate()
         gate.fix(60.0, 0.seconds)
-        assertTrue(gate.fix(null, 2.minutes))
-        assertFalse(gate.tick(5.minutes))
+        assertTrue(gate.fix(null, 2.minutes) && !gate.lost(2.minutes))
+        assertTrue(gate.tick(5.minutes) && gate.lost(5.minutes))
+        gate.park()
+        assertFalse(gate.tick(6.minutes) || gate.lost(6.minutes))
+        assertTrue(gate.fix(60.0, 7.minutes))
+    }
+
+    @Test
+    fun `a restart on the road stays locked until the truck is seen to stand`() {
+        val gate = MotionGate(driving = true)
+        assertTrue(gate.tick(100.seconds) && !gate.lost(100.seconds))
+        gate.fix(0.0, 110.seconds)
+        assertFalse(gate.tick(140.seconds))
+    }
+
+    @Test
+    fun `asks the GPS often enough for the pace in force`() {
+        val less = TabletChoices()
+        assertEquals(5.seconds, LocationPlan.sense(null, false, less))
+        assertEquals(5.seconds, LocationPlan.sense(1.minutes, false, less))
+        assertEquals(60.seconds, LocationPlan.sense(2.minutes, false, less))
+        assertEquals(5.seconds, LocationPlan.sense(2.minutes, true, less))
+        assertEquals(5.seconds, LocationPlan.sense(2.minutes, false, TabletChoices(locationOffCharger = "normal")))
+    }
+
+    @Test
+    fun `fixes a little early or late do not slow the pace`() {
+        val plan = LocationPlan()
+        val at = (0..120).map { (it * 5_000L + if (it % 3 == 0 && it > 0) -40 else 40).milliseconds }
+        assertEquals(41, at.count { plan.keep(it, true, null, TabletChoices()) })
     }
 
     private fun kept(choices: TabletChoices, off: Boolean, until: Int, step: Int = 60, driving: (Int) -> Boolean): List<Int> {

@@ -40,7 +40,7 @@ data class CabState(
     val online: Boolean = true,
     /** The office took this tablet off its truck: it must be paired again. */
     val removed: Boolean = false,
-    /** The last action the server would not take, until dismissed. */
+    /** The oldest action the server would not take and nobody has dismissed. */
     val refused: Refused? = null,
 ) {
     val now: TripNow? get() = TripNow.of(trips)
@@ -64,7 +64,10 @@ class Cab(
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
     // As the server last gave it; `state` has the waiting actions on top.
-    private var known = Known()
+    @Volatile private var known = Known()
+    private val showing = Mutex()
+    // Syncs in a row that something stopped.
+    private var failures = 0
     private val mutable = MutableStateFlow(CabState())
     val state: StateFlow<CabState> = mutable.asStateFlow()
 
@@ -74,7 +77,6 @@ class Cab(
         File(directory, "actions"),
         client,
         now,
-        onRefused = { refused -> mutable.update { it.copy(refused = refused) } },
         // Into what is saved too: with no answer to the reading that follows,
         // the screen must not ask for the same thing again.
         onSent = { sent -> save(known.copy(trips = known.trips.with(sent.action))) },
@@ -102,7 +104,10 @@ class Cab(
     /** False when it has already gone. */
     suspend fun undo(key: String): Boolean = outbox.undo(key).also { show() }
 
-    fun dismissRefusal() = mutable.update { it.copy(refused = null) }
+    suspend fun dismiss(refused: Refused) {
+        outbox.dismiss(refused.queued.key)
+        show()
+    }
 
     /** Syncs now rather than at the next turn: the app came on screen, or the network came back. */
     fun hurry() {
@@ -117,7 +122,7 @@ class Cab(
             val wait = when {
                 state.removed -> 300_000L
                 // Just past the time left for Undo.
-                state.waiting > 0 && state.online -> 9_000L
+                state.waiting > 0 && state.online -> (9_000L shl failures.coerceAtMost(5)).coerceAtMost(300_000L)
                 onScreen() || state.waiting > 0 -> 60_000L
                 else -> 300_000L
             }
@@ -139,25 +144,32 @@ class Cab(
             val may = self.tablet.trip || self.tablet.checkCalls || self.tablet.hours
             val trips = if (may) client.trips.list(status = listOf("dispatched", "in_transit")).items else emptyList()
             save(Known(self, trips))
+            // Refused because the server's own geofence had it already: nothing for the driver to do.
+            outbox.refused().filter { trips.have(it.queued.action) }.forEach { outbox.dismiss(it.queued.key) }
+            failures = if (stopped == null) 0 else failures + 1
             mutable.update { it.copy(online = stopped == null || stopped is OllieApiException, removed = false) }
         } catch (e: OllieAuthException) {
             mutable.update { it.copy(online = e.status == 401, removed = e.status == 401) }
         } catch (e: OllieException) {
+            failures++
             mutable.update { it.copy(online = e is OllieApiException) }
         } catch (e: IOException) {
-            // The disk: what is shown stays, and the next turn tries again.
-            mutable.update { it.copy(online = false) }
+            // The disk: what is shown stays, and a later turn tries again.
+            failures++
         }
         show()
     }
 
-    private suspend fun show() {
+    // One at a time, or a slower one could put back what a later one took away.
+    private suspend fun show() = showing.withLock {
         val waiting = outbox.waiting()
+        val refused = outbox.refused().firstOrNull()
         mutable.update { s ->
             s.copy(
                 self = known.self,
                 trips = waiting.fold(known.trips) { trips, queued -> trips.with(queued.action) },
                 waiting = waiting.size,
+                refused = refused,
             )
         }
     }
@@ -165,10 +177,14 @@ class Cab(
     private suspend fun save(next: Known) {
         known = next
         withContext(Dispatchers.IO) {
-            directory.mkdirs()
-            val temp = File(directory, "last.json.tmp")
-            temp.writeText(OllieJson.encodeToString(Known.serializer(), next))
-            Files.move(temp.toPath(), saved.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            try {
+                directory.mkdirs()
+                val temp = File(directory, "last.json.tmp")
+                temp.writeText(OllieJson.encodeToString(Known.serializer(), next))
+                Files.move(temp.toPath(), saved.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: IOException) {
+                // A full disk costs only what shows after a restart without signal.
+            }
         }
     }
 }
@@ -179,6 +195,15 @@ private fun List<Trip>.with(action: Action): List<Trip> = when (action) {
     is Action.Depart -> stop(action.tripId, action.stopId) { it.copy(actualArrival = it.actualArrival ?: action.at, actualDeparture = action.at) }
     is Action.CheckCall -> action.call.eta?.let { eta -> stop(action.tripId, action.call.tripStopId) { it.copy(eta = eta) } } ?: this
     is Action.Trailers -> this
+}
+
+private fun List<Trip>.have(action: Action): Boolean {
+    fun find(tripId: String, stopId: String) = firstOrNull { it.id == tripId }?.stops?.firstOrNull { it.id == stopId }
+    return when (action) {
+        is Action.Arrive -> find(action.tripId, action.stopId)?.actualArrival != null
+        is Action.Depart -> find(action.tripId, action.stopId)?.actualDeparture != null
+        is Action.CheckCall, is Action.Trailers -> false
+    }
 }
 
 private fun List<Trip>.stop(tripId: String, stopId: String?, change: (TripStop) -> TripStop): List<Trip> = map { trip ->

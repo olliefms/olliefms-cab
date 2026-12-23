@@ -11,6 +11,7 @@ import android.os.SystemClock
 class Restart : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, WATCH)) return
+        if (!(context.applicationContext as CabApp).mayBePaired()) return
         CabService.start(context)
         watch(context)
     }

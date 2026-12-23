@@ -35,6 +35,7 @@ import org.robolectric.shadows.ShadowSystemClock
 @Config(sdk = [29, 36])
 class CabServiceTest {
     private val app = ApplicationProvider.getApplicationContext<CabApp>()
+    private val started = System.currentTimeMillis() - SystemClock.elapsedRealtime()
     private val gps = app.getSystemService(LocationManager::class.java)
 
     // A port nothing listens on: the tablet has no signal.
@@ -54,7 +55,7 @@ class CabServiceTest {
                 longitude = -90.0
                 accuracy = 5f
                 speed = (mph / 2.2369363).toFloat()
-                time = System.currentTimeMillis()
+                time = started + SystemClock.elapsedRealtime()
                 elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
             },
         )
@@ -75,7 +76,28 @@ class CabServiceTest {
         withTimeout(10_000) { while (cab.reporter.status.value.queued < 2) delay(50) }
         assertEquals(2, cab.reporter.status.value.queued)
         service.destroy()
-        assertFalse(app.truck.value.located)
+        // Stopping the service does not unlock the screen of a moving truck.
+        assertTrue(!app.truck.value.located && app.truck.value.driving)
+        app.parked()
+        assertFalse(app.truck.value.driving)
+    }
+
+    @Test
+    fun `opening the app starts it, even when the pairing is read later`() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        val screen = Robolectric.buildActivity(MainActivity::class.java).setup()
+        assertEquals(null, shadowOf(app).nextStartedService)
+        app.use(cab)
+        ShadowLooper.runUiThreadTasks()
+        assertEquals(CabService::class.java.name, shadowOf(app).nextStartedService?.component?.className)
+        screen.destroy()
+    }
+
+    @Test
+    fun `without a pairing it is never started`() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        Restart().onReceive(app as Context, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertEquals(null, shadowOf(app).nextStartedService)
     }
 
     @Test
@@ -88,6 +110,7 @@ class CabServiceTest {
     @Test
     fun `a reboot starts it, a stranger's broadcast does not`() {
         shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        app.use(cab)
         Restart().onReceive(app as Context, Intent("something.else"))
         assertEquals(null, shadowOf(app).nextStartedService)
         Restart().onReceive(app as Context, Intent(Intent.ACTION_BOOT_COMPLETED))

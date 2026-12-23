@@ -10,9 +10,14 @@ import kotlin.time.Duration.Companion.seconds
  * It locks on the first fix at [START_MPH] and unlocks only after [UNLOCK_AFTER]
  * slower than [STOP_MPH], so stop-and-go traffic keeps it locked. Times are the
  * device's own running clock, never the wall clock, which can jump.
+ *
+ * Losing the GPS never unlocks it, or turning location off would. After
+ * [LOST_AFTER] it is [lost], and then the driver may say the truck is parked.
+ *
+ * @param driving how it was when the app last ran, so that a restart does not unlock it
  */
-class MotionGate {
-    var driving: Boolean = false
+class MotionGate(driving: Boolean = false) {
+    var driving: Boolean = driving
         private set
     private var slowSince: Duration? = null
     private var lastFix: Duration? = null
@@ -32,13 +37,21 @@ class MotionGate {
         return tick(at)
     }
 
-    /** Call now and then between fixes. With none for [LOST_AFTER] the truck is taken as parked, such as in a shop. */
+    /** Call now and then between fixes. */
     fun tick(at: Duration): Boolean {
         val slow = slowSince
-        val last = lastFix
+        if (lastFix == null) lastFix = at
         if (slow != null && at - slow >= UNLOCK_AFTER) driving = false
-        if (last != null && at - last >= LOST_AFTER) driving = false
         return driving
+    }
+
+    /** Locked, with no speed from the GPS for so long that it may be wrong. */
+    fun lost(at: Duration): Boolean = driving && lastFix?.let { at - it >= LOST_AFTER } == true
+
+    /** The driver says the truck is parked. The next fix at speed locks it again. */
+    fun park() {
+        driving = false
+        slowSince = null
     }
 
     companion object {

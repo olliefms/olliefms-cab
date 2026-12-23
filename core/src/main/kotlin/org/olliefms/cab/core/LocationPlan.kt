@@ -1,6 +1,7 @@
 package org.olliefms.cab.core
 
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -44,7 +45,7 @@ class LocationPlan {
             less -> PARKED_LESS
             else -> PARKED
         }
-        val keep = changed || again || since == null || since >= every
+        val keep = changed || again || since == null || since >= every - JITTER
         if (again) changedAt = null
         if (keep) last = at
         return keep
@@ -59,10 +60,17 @@ class LocationPlan {
         /** Power that comes back within this was a loose plug or the engine cranking, not the tablet leaving. */
         val GRACE = 2.minutes
 
+        // Fixes come a little early or late: waiting for the next one would slow the pace.
+        private val JITTER = 2_500.milliseconds
+
         /**
-         * How often to ask the GPS where the truck is. On battery with nobody
-         * looking, once a minute is enough to notice it move off or stop.
+         * How often to ask the GPS where the truck is. Off the charger with nobody
+         * looking, once a minute is enough to notice it move off or stop, unless
+         * the company keeps the normal pace there.
          */
-        fun sense(onPower: Boolean, onScreen: Boolean): Duration = if (onPower || onScreen) 5.seconds else 60.seconds
+        fun sense(offChargerFor: Duration?, onScreen: Boolean, choices: TabletChoices): Duration {
+            val away = offChargerFor != null && offChargerFor >= GRACE
+            return if (!away || onScreen || choices.locationOffCharger == TabletChoices.NORMAL) 5.seconds else 60.seconds
+        }
     }
 }

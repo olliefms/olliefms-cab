@@ -1,22 +1,31 @@
 package org.olliefms.cab
 
 import android.app.Application
+import android.util.Log
 import androidx.annotation.VisibleForTesting
+import androidx.core.content.edit
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import java.io.File
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.olliefms.cab.core.Cab
+import org.olliefms.cab.core.MotionGate
 import org.olliefms.cab.core.PairedTablet
 import org.olliefms.cab.core.PairingLink
 import org.olliefms.cab.core.pair
@@ -24,8 +33,12 @@ import org.olliefms.cab.core.pair
 /** What the location service sees, for the screens. */
 data class Truck(
     val driving: Boolean = false,
-    /** Location is running, rather than off, blocked or not started. */
+    /** Taken as driving, with no speed from the GPS for minutes: the driver may say it is parked. */
+    val lost: Boolean = false,
+    /** Where the truck is is known now. */
     val located: Boolean = false,
+    /** Location is allowed and switched on, whether or not the GPS has found the truck. */
+    val on: Boolean = false,
     /** Paused by the company's choice, off the charger. */
     val paused: Boolean = false,
     val lat: Double? = null,
@@ -46,8 +59,34 @@ class CabApp : Application() {
     private val pairing = MutableStateFlow<Pairing>(Pairing.Loading)
     val cab: StateFlow<Pairing> = pairing.asStateFlow()
 
-    /** Set by [CabService] alone. */
-    val truck = MutableStateFlow(Truck())
+    private val kept by lazy { getSharedPreferences("truck", MODE_PRIVATE) }
+
+    /** Used on the main thread alone. */
+    val gate by lazy { MotionGate(kept.getBoolean(DRIVING, false)) }
+
+    /** Set by [CabService], and by [parked]. */
+    val truck by lazy { MutableStateFlow(Truck(driving = gate.driving, lost = gate.driving)) }
+
+    /** How far this tablet's clock is behind the GPS. */
+    @Volatile var clockBehind: Duration = Duration.ZERO
+
+    /** The time, right even where the tablet's clock is not. */
+    fun now(): Instant = Instant.now() + clockBehind
+
+    /** Keeps whether the truck is driven, for a restart. */
+    fun driven(driving: Boolean) {
+        if (kept.getBoolean(DRIVING, false) != driving) kept.edit { putBoolean(DRIVING, driving) }
+    }
+
+    /** The driver says so, with the GPS lost. */
+    fun parked() {
+        gate.park()
+        driven(false)
+        truck.update { it.copy(driving = false, lost = false) }
+    }
+
+    /** False only when it is certain that no truck has been paired. */
+    fun mayBePaired(): Boolean = pairing.value is Pairing.Done || vault.exists()
 
     /** Whether the app can be seen, in part of the screen or all of it. */
     val onScreen = MutableStateFlow(false)
@@ -65,8 +104,24 @@ class CabApp : Application() {
             }
         })
         scope.launch(Dispatchers.IO) {
-            val paired = vault.read()
-            pairing.value = if (paired == null) Pairing.None else Pairing.Done(open(paired))
+            var wait = 1_000L
+            while (true) {
+                try {
+                    val paired = vault.read()
+                    val next = if (paired == null) Pairing.None else Pairing.Done(open(paired))
+                    // Paired anew in the meantime, that one stands.
+                    pairing.compareAndSet(Pairing.Loading, next) || pairing.compareAndSet(Pairing.Stuck, next)
+                    return@launch
+                } catch (e: GeneralSecurityException) {
+                    // The Keystore can fail for a while, as just after a start. It must not cost the pairing.
+                    Log.w("Cab", "The saved pairing cannot be read yet", e)
+                } catch (e: IOException) {
+                    Log.w("Cab", "The saved pairing cannot be read yet", e)
+                }
+                pairing.compareAndSet(Pairing.Loading, Pairing.Stuck)
+                delay(wait)
+                wait = (wait * 2).coerceAtMost(60_000)
+            }
         }
     }
 
@@ -93,12 +148,16 @@ class CabApp : Application() {
     }
 
     private companion object {
+        const val DRIVING = "driving"
         val DEVICE_ID = Regex("[A-Za-z0-9-]{1,64}")
     }
 }
 
 sealed interface Pairing {
     data object Loading : Pairing
+
+    /** There is a pairing, which cannot be read just now. */
+    data object Stuck : Pairing
     data object None : Pairing
     data class Done(val cab: Cab) : Pairing
 }

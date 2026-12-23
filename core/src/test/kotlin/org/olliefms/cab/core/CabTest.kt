@@ -23,6 +23,7 @@ class CabTest {
     private var down = false
     private var retired = false
     private var tripsDown = false
+    private var refusing = false
     private var self = """{"id":"p","kind":"device","truck":{"id":"tr","unitNumber":"1208"},
         "roster":[{"driverProfileId":"d","name":"Dale Harris"}],"tablet":{"hours":false,"locationOffCharger":"paused"}}"""
     private val server = MockWebServer().apply {
@@ -37,6 +38,8 @@ class CabTest {
                     path == "/v1/me" -> json(self)
                     path == "/v1/trips" && tripsDown -> MockResponse().setResponseCode(500)
                     path == "/v1/trips" -> json("""{"items":${OllieJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(Trip.serializer()), trips)},"nextCursor":null}""")
+                    refusing && path.startsWith("/v1/trips/t/stops/") -> MockResponse().setResponseCode(409)
+                        .setHeader("Content-Type", "application/problem+json").setBody("""{"type":"https://olliefms.org/problems/stop-order","title":"Stops out of order","status":409}""")
                     path.startsWith("/v1/trips/t/stops/") -> json(OllieJson.encodeToString(Trip.serializer(), trips[0]))
                     else -> MockResponse().setResponseCode(404)
                 }
@@ -92,6 +95,27 @@ class CabTest {
         again.sync()
         assertEquals(0, again.state.value.waiting)
         assertTrue(again.state.value.now!!.arrived)
+    }
+
+    @Test
+    fun `each refusal is shown until dismissed, unless the server had it already`() = runBlocking {
+        refusing = true
+        val cab = cab()
+        cab.sync()
+        cab.act(Action.Arrive("t", "a", time.toString()))
+        cab.act(Action.Arrive("t", "b", time.toString()))
+        time = time.plusSeconds(8)
+        cab.sync()
+        val again = cab()
+        again.load()
+        val first = again.state.value.refused!!
+        assertEquals("a", (first.queued.action as Action.Arrive).stopId)
+        assertTrue(again.state.value.told(first).endsWith("not taken: Stops out of order"))
+        again.dismiss(first)
+        assertEquals("b", (again.state.value.refused!!.queued.action as Action.Arrive).stopId)
+        trips = listOf(trip("t", "in_transit", stop("a", 1), stop("b", 2).copy(actualArrival = time.toString())))
+        again.sync()
+        assertNull(again.state.value.refused)
     }
 
     @Test
