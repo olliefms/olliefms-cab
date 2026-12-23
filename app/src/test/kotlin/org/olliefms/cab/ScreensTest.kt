@@ -24,6 +24,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -720,6 +723,41 @@ class ScreensTest {
         show { AboutScreen({ did += it }, {}) }
         picture("about-split")
     }
+
+    // Twelve stops, with the fifth the next.
+    private fun twelve() = state().let { s ->
+        val trip = s.trips.single()
+        val stops = (1..12).map { n ->
+            trip.stops!![if (n < 5) 0 else 2].let { it.copy(id = "s$n", position = n.toLong(), name = "Stop number $n") }
+        }
+        s.copy(trips = listOf(trip.copy(stops = stops)), miles = null)
+    }
+
+    private fun long(name: String) {
+        show { StoppedScreen(twelve(), now, doing) }
+        // In the page and in the list.
+        compose.onAllNodesWithText("Stop number 5").assertCountEquals(2)
+        compose.onNodeWithText("3 more above").assertExists()
+        compose.onNodeWithText("more below", substring = true).assertExists()
+        picture("$name-start")
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { repeat(4) { swipeUp() } }
+        compose.onNodeWithText("Stop number 12").performClick()
+        compose.onNodeWithText("Future stop").assertExists()
+        compose.onAllNodesWithText("more below", substring = true).assertCountEquals(0)
+        picture("$name-end")
+        SystemClock.sleep(1_000)
+        // The way back brings the list along.
+        press("Next stop")
+        compose.onAllNodesWithText("Stop number 5").assertCountEquals(2)
+        compose.onNodeWithText("3 more above").assertExists()
+    }
+
+    @Test
+    fun `a trip of twelve stops scrolls`() = long("long-full")
+
+    @Test
+    @Config(qualifiers = SMALL)
+    fun `a trip of twelve stops scrolls on a small tablet`() = long("long-small")
 
     // Days ahead, by a window, and far away: the longest these three get.
     private fun far(window: Boolean = true, eta: Boolean = true, miles: Boolean = true) = state().let { s ->

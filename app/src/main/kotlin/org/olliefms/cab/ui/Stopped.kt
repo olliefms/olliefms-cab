@@ -15,9 +15,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
@@ -43,9 +48,9 @@ import java.time.Instant
 import org.olliefms.cab.core.Action
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.CallStatus
+import org.olliefms.cab.core.PaperPage
 import org.olliefms.cab.core.Standing
 import org.olliefms.cab.core.TabletChoices
-import org.olliefms.cab.core.PaperPage
 import org.olliefms.cab.core.Tip
 import org.olliefms.cab.core.TripNow
 import org.olliefms.cab.core.appointment
@@ -153,7 +158,12 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
     // Any stop can be looked at. The current one shows again when the truck goes on, or when the
     // app was out of sight: a drive behind a GPS app may lie between.
     var picked by remember(current.id) { mutableStateOf(current.id) }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { picked = current.id }
+    val first = (trip.stops.indexOf(current) - 1).coerceAtLeast(0)
+    val list = key(trip.trip.id) { rememberLazyListState(first) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        picked = current.id
+        list.requestScrollToItem(first)
+    }
     // The list moves under the finger: the second tap of two must not pick another stop.
     val once = rememberOnce(400)
     val stop = trip.stops.find { it.id == picked } ?: current
@@ -162,11 +172,24 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
     val p = LocalPalette.current
     Row(Modifier.fillMaxSize(), Arrangement.spacedBy(32.dp)) {
         page(Modifier.weight(3f).fillMaxHeight())
-        Column(Modifier.weight(2f)) {
-            Words("Trip ${trip.trip.tripNumber}", 24, Modifier.padding(bottom = 6.dp), p.dim, FontWeight.Bold)
-            // The stop before, this one and those after, as many as fit: picking the last brings up more.
-            val from = (trip.stops.indexOf(stop) - 1).coerceIn(0, (trip.stops.size - SHOWN).coerceAtLeast(0))
-            trip.stops.drop(from).take(SHOWN).forEach { s ->
+        Column(Modifier.weight(2f).fillMaxHeight()) {
+            // Stops not wholly in view, which the list has above and below.
+            val hidden by remember(list, trip.stops.size) {
+                derivedStateOf {
+                    val seen = list.layoutInfo.run { visibleItemsInfo.filter { it.offset >= viewportStartOffset - 1 && it.offset + it.size <= viewportEndOffset + 1 } }
+                    if (seen.isEmpty()) 0 to 0 else seen.first().index to trip.stops.size - 1 - seen.last().index
+                }
+            }
+            // A stop picked by a button, or cut off at an edge, comes into view with the one before it.
+            LaunchedEffect(list, stop.id) {
+                val at = trip.stops.indexOf(stop)
+                if (at < hidden.first || at >= trip.stops.size - hidden.second) list.animateScrollToItem((at - 1).coerceAtLeast(0))
+            }
+            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), Arrangement.spacedBy(14.dp)) {
+                Words("Trip ${trip.trip.tripNumber}", 24, Modifier.weight(1f), p.dim, FontWeight.Bold)
+                if (hidden.first > 0) Words("${hidden.first} more above", 21, Modifier.padding(end = 16.dp), p.dim, FontWeight.Bold)
+            }
+            LazyColumn(Modifier.weight(1f, fill = false), list) { items(trip.stops, { it.id }) { s ->
                 val left = s.actualDeparture != null
                 val standing = trip.placeOf(s)
                 Row(
@@ -185,14 +208,14 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
                         Words(listOfNotNull(s.kind, if (left) "left" else s.appointment(now)).joinToString(", "), 21, color = ink, weight = FontWeight.SemiBold, lines = 2)
                     }
                 }
+            } }
+            // It keeps its place at the end of the list, so that nothing jumps under the finger.
+            if (list.canScrollForward || list.canScrollBackward) {
+                Words(if (hidden.second > 0) "${hidden.second} more below" else "", 21, Modifier.padding(16.dp, 10.dp), p.dim, FontWeight.Bold)
             }
-            val more = trip.stops.size - from - SHOWN
-            if (more > 0) Words("$more more", 21, Modifier.padding(16.dp, 10.dp), p.dim, FontWeight.Bold)
         }
     }
 }
-
-private const val SHOWN = 4
 
 @Composable
 private fun StopPage(state: CabState, trip: TripNow, stop: TripStop, now: Instant, doing: Doing, look: (String) -> Unit, modifier: Modifier) {
