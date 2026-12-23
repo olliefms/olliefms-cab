@@ -6,6 +6,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -64,7 +65,7 @@ data class CabState(
     val tips: List<TripTipsItemsItem> = emptyList(),
     /** The papers to carry; null until read. */
     val book: PermitBook? = null,
-    /** Pages of them not kept on the tablet yet. */
+    /** Pages of them still to come; not those that could not be had just now. */
     val papersMissing: Int = 0,
 ) {
     val now: TripNow? get() = TripNow.of(trips)
@@ -95,6 +96,8 @@ class Cab(
     auth: TokenProvider = DeviceCredential(paired.server, paired.deviceId, paired.secret, http),
 ) {
     private val client = OllieClient(paired.server, auth, http)
+    // A page that stalls is given up soon: until then, a tablet moved to another truck could not start there.
+    private val scans = OllieClient(paired.server, auth, http.newBuilder().readTimeout(15, TimeUnit.SECONDS).build())
     private val saved = File(directory, "last.json")
     private val syncing = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -110,7 +113,8 @@ class Cab(
     // What the permit book was last read for, and when.
     private var bookOf: List<Any?>? = null
     private var bookAt = Instant.EPOCH
-    private val papers = Papers(File(directory, "papers"))
+    private val papers = Papers(File(directory, "papers"), now)
+    private val fetching = Mutex()
     private val fetch = Channel<Unit>(Channel.CONFLATED)
     private val mutable = MutableStateFlow(CabState())
     val state: StateFlow<CabState> = mutable.asStateFlow()
@@ -261,7 +265,8 @@ class Cab(
     // Read again for another trip, trailer or driver, and now and then for a paper the office added.
     private suspend fun readBook(on: Boolean, trips: List<Trip>) {
         if (!on) {
-            if (bookOf != null || known.book != null) papers.only(null)
+            // Each time: the app may have stopped between forgetting the book and its pages.
+            papers.only(null)
             bookOf = null
             return
         }
@@ -274,19 +279,13 @@ class Cab(
                 bookAt = now()
             }
         }
-        if (known.book?.let(papers::missing).orEmpty().isNotEmpty()) fetch.trySend(Unit)
+        if (known.book?.let(papers::wanted).orEmpty().isNotEmpty()) fetch.trySend(Unit)
     }
 
     /** Keeps the pages of the permit book that this tablet does not have yet. */
-    suspend fun fetchPapers() {
-        for (page in known.book?.let(papers::missing).orEmpty()) {
-            try {
-                papers.fetch(page) { client.me.permitBookPage(page.documentId, page.page, RequestOptions(retry = RetryPolicy.NONE)) }
-            } catch (_: OllieException) {
-                return
-            } catch (_: IOException) {
-                return
-            }
+    suspend fun fetchPapers(): Unit = fetching.withLock {
+        for (page in known.book?.let(papers::wanted).orEmpty()) {
+            if (!papers.fetch(page) { scans.me.permitBookPage(page.documentId, page.page, RequestOptions(retry = RetryPolicy.NONE)) }) return
             show()
         }
     }
@@ -341,7 +340,7 @@ class Cab(
                 hours = known.hours.crew(known.self, waiting),
                 tips = known.tips,
                 book = known.book,
-                papersMissing = known.book?.let(papers::missing).orEmpty().size,
+                papersMissing = known.book?.let(papers::wanted).orEmpty().size,
             )
         }
     }

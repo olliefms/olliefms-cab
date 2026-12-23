@@ -114,10 +114,10 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
             }
         }
     }
-    if (narrow) return page(Modifier.fillMaxSize().padding(horizontal = 26.dp, vertical = 22.dp))
     val p = LocalPalette.current
+    // The page stands in one place whatever the width, so turning the tablet loses nothing typed or opened.
     Row(Modifier.fillMaxSize()) {
-        if (tabs.size > 1) {
+        if (!narrow && tabs.size > 1) {
             Column(Modifier.width(208.dp).padding(horizontal = 12.dp, vertical = 14.dp), Arrangement.spacedBy(8.dp)) {
                 tabs.forEach {
                     val on = it == tab
@@ -130,7 +130,7 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
             }
             Box(Modifier.width(2.dp).fillMaxHeight().background(p.line))
         }
-        page(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 32.dp, vertical = 26.dp))
+        page(Modifier.weight(1f).fillMaxHeight().padding(horizontal = if (narrow) 26.dp else 32.dp, vertical = if (narrow) 22.dp else 26.dp))
     }
 }
 

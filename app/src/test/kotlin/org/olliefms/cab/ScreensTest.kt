@@ -1,6 +1,8 @@
 package org.olliefms.cab
 
 import androidx.compose.runtime.Composable
+import org.olliefms.cab.ui.LocalNarrow
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
@@ -309,6 +311,23 @@ class ScreensTest {
         press("Back")
         compose.onNodeWithText("Oversize permit").performScrollTo().performClick()
         compose.onNodeWithText("No copy on file", substring = true).assertExists()
+    }
+
+    @Test
+    fun `an open paper stays open when the tablet turns, and follows what the office changes`() {
+        val narrow = mutableStateOf(false)
+        val item = paper("a", "Cab card", null, emptyList(), "Truck 1208", null, "lost")
+        val s = mutableStateOf(state().copy(book = PermitBook(null, emptyList(), emptyList(), listOf(item), emptyList())))
+        show { CompositionLocalProvider(LocalNarrow provides narrow.value) { StoppedScreen(s.value, now, doing) } }
+        press("Permits")
+        press("Cab card")
+        compose.onNodeWithText("Can't load 1 page").assertExists()
+        narrow.value = true
+        compose.onNodeWithText("Can't load 1 page").assertExists()
+        s.value = s.value.copy(book = s.value.book!!.copy(items = listOf(item.copy(documents = emptyList()))))
+        compose.onNodeWithText("No copy on file", substring = true).assertExists()
+        s.value = s.value.copy(book = s.value.book!!.copy(items = emptyList()))
+        compose.onNodeWithText("No permits").assertExists()
     }
 
     @Test

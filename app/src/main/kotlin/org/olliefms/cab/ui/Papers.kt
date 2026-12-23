@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,8 +46,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.about
-import org.olliefms.cab.core.expiry
 import org.olliefms.cab.core.pages
+import org.olliefms.cab.core.term
 import org.olliefms.sdk.models.PermitBookItemsItem
 
 /** The papers an inspection asks for: what is missing, then each one, to open. */
@@ -67,7 +68,7 @@ internal fun PapersPage(state: CabState, now: Instant, doing: Doing) {
                 ) {
                     Words(item.label, 30, lines = 2)
                     Words(item.about(), 22, color = p.dim, weight = FontWeight.Bold, lines = 3)
-                    item.expiry(now, ZoneId.systemDefault())?.let { (text, soon) -> Words(text, 22, color = if (soon) p.warn else p.dim, weight = FontWeight.Bold) }
+                    item.term(now, ZoneId.systemDefault())?.let { (text, soon) -> Words(text, 22, color = if (soon) p.warn else p.dim, weight = FontWeight.Bold) }
                 }
             }
         }
@@ -82,9 +83,10 @@ private fun Paper(item: PermitBookItemsItem, state: CabState, doing: Doing, clos
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
     var large by rememberSaveable { mutableStateOf(false) }
+    BackHandler(onBack = close)
     val pages = item.pages()
-    // Again when another page has been kept.
-    val sheets by produceState<List<Sheet>?>(null, item.id, state.papersMissing) {
+    // Again when another page has been kept, or the office changed the paper.
+    val sheets by produceState<List<Sheet>?>(null, pages, state.papersMissing) {
         value = withContext(Dispatchers.IO) { pages.mapNotNull(doing::paper).flatMap(::sheets) }
     }
     val absent = pages.count { doing.paper(it) == null }
@@ -112,7 +114,7 @@ private fun Paper(item: PermitBookItemsItem, state: CabState, doing: Doing, clos
 @Composable
 private fun Picture(sheet: Sheet, modifier: Modifier) {
     val p = LocalPalette.current
-    val read by produceState<Result<Bitmap>?>(null, sheet) { value = withContext(Dispatchers.IO) { draw(sheet) } }
+    val read by produceState<Result<Bitmap>?>(null, sheet) { value = withContext(DRAWING) { draw(sheet) } }
     val bitmap = read?.getOrNull()
     when {
         bitmap != null -> Image(bitmap.asImageBitmap(), "Page ${sheet.index + 1}", modifier, contentScale = ContentScale.FillWidth)
@@ -151,6 +153,9 @@ private fun draw(sheet: Sheet): Result<Bitmap> = runCatching {
         if (times > 1) decoder.setTargetSize((info.size.width / times).toInt().coerceAtLeast(1), (info.size.height / times).toInt().coerceAtLeast(1))
     }
 }
+
+// One at a time: a page takes tens of megabytes, and flinging through a long PDF asks for many. Those passed by are skipped.
+private val DRAWING = Dispatchers.IO.limitedParallelism(1)
 
 // Enough to read fine print at the larger size.
 private const val WIDTH = 1_800
