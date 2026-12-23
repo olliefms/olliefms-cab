@@ -25,9 +25,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.olliefms.cab.core.CabState
+import org.olliefms.cab.core.Action
 import org.olliefms.cab.core.Trailer
 import org.olliefms.cab.core.drop
-import org.olliefms.cab.core.hook
 import org.olliefms.sdk.models.AvailableTrailer
 
 private val TYPES = listOf(
@@ -46,10 +46,10 @@ internal fun TrailerPage(state: CabState, doing: Doing) {
         Rest(16.dp) {
             if (on.isEmpty()) Words("Bobtail", 42)
             on.forEach { t ->
-                Line(t.unit, t.type?.type(), "Drop") { once { doing.act(drop(on, t, state.now), "${t.unit} dropped") } }
+                Line(t.unit, t.type?.type(), "Drop") { once { doing.act(drop(t, state.now), "${t.unit} dropped") } }
             }
             when {
-                adding -> Find(state, doing)
+                adding && on.size < Trailer.MOST -> Find(state, doing)
                 on.size < Trailer.MOST -> Press("Add trailer", { adding = true }, Modifier.fillMaxWidth())
             }
         }
@@ -64,12 +64,18 @@ private fun Find(state: CabState, doing: Doing) {
     var found by remember { mutableStateOf<List<AvailableTrailer>?>(emptyList()) }
     var asked by remember { mutableStateOf<String?>(null) }
     val number = unit.trim()
-    LaunchedEffect(number) {
+    LaunchedEffect(number, state.online) {
         if (number.isNotEmpty()) delay(400)
-        found = doing.findTrailers(number)
-        asked = number
+        while (true) {
+            found = doing.findTrailers(number)
+            asked = number
+            if (found != null) break
+            delay(15_000)
+        }
     }
-    val hook: (Trailer) -> Unit = { doing.act(hook(state.trailers, it), "${it.unit} hooked") }
+    var new by rememberSaveable(number) { mutableStateOf(false) }
+    val once = rememberOnce()
+    val hook: (Trailer) -> Unit = { once { doing.act(Action.Hook(it), "${it.unit} hooked") } }
     Entry("Trailer number", unit, KeyboardType.Ascii) { unit = it.take(40) }
     val here = state.now?.takeIf { it.arrived }?.current?.facility?.id
     val taken = state.trailers.map { it.ref }
@@ -79,11 +85,13 @@ private fun Find(state: CabState, doing: Doing) {
         Line(t.unitNumber, about, "Hook") { hook(Trailer.of(t)) }
     }
     if (asked != number) return
-    if (found == null) {
-        Words("No signal", 24, color = p.warn, weight = FontWeight.Bold)
-        if (number.isNotEmpty()) Press("Hook $number", { hook(Trailer.numbered(number)) }, Modifier.fillMaxWidth())
-    } else if (number.isNotEmpty() && free.none { it.unitNumber.equals(number, ignoreCase = true) }) {
-        New(number, hook)
+    if (found == null) Words(if (state.online) "Can't search now" else "No signal", 24, color = p.warn, weight = FontWeight.Bold)
+    if (number.isEmpty() || (free.map { it.unitNumber } + state.trailers.map { it.unit }).any { it.equals(number, ignoreCase = true) }) return
+    // Not standing free, it may still be recorded: on another truck, or out of service. Its number alone finds
+    // it, and the server says so when nobody has recorded it. Adding it first would make a second one.
+    if (new) New(number, hook) else {
+        Press("Hook $number", { hook(Trailer.numbered(number)) }, Modifier.fillMaxWidth())
+        Press("Add as a new trailer", { new = true }, Modifier.fillMaxWidth(), 72.dp, 24)
     }
 }
 

@@ -73,7 +73,8 @@ fun CabState.told(refused: Refused): String {
         is Action.Arrive -> "Arrival" to action.stopId
         is Action.Depart -> "Departure" to action.stopId
         is Action.CheckCall -> "Check call" to null
-        is Action.Trailers -> "Trailer change" to null
+        is Action.Hook -> "Hooking ${action.trailer.unit}" to null
+        is Action.Drop -> "Dropping ${action.trailer.unit}" to null
         is Action.Hours -> "Hours" to null
     }
     val at = stopId?.let { id -> trips.firstNotNullOfOrNull { trip -> trip.stops?.firstOrNull { it.id == id } } }

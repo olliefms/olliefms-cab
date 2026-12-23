@@ -6,7 +6,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.olliefms.sdk.models.AvailableTrailer
 import org.olliefms.sdk.models.EquipmentTrailer
-import org.olliefms.sdk.models.HookTrailers
 
 /** A trailer on the truck, or one to hook: how the server is told which, and how the driver knows it. */
 @Serializable
@@ -37,12 +36,16 @@ data class Trailer(val ref: JsonObject, val unit: String, val type: String? = nu
     }
 }
 
-/** The server is told every trailer on the truck after the change. */
-private fun change(after: List<Trailer>, droppedAt: String? = null) =
-    Action.Trailers(HookTrailers(after.map { it.ref }, droppedAt), after)
-
-fun hook(on: List<Trailer>, trailer: Trailer): Action.Trailers = change(on + trailer)
-
 /** Leaves [trailer] at the stop the truck is at, or at no place known when it is between stops. */
-fun drop(on: List<Trailer>, trailer: Trailer, now: TripNow?): Action.Trailers =
-    change(on - trailer, now?.takeIf { it.arrived }?.current?.facility?.id)
+fun drop(trailer: Trailer, now: TripNow?) = Action.Drop(trailer, now?.takeIf { it.arrived }?.current?.facility?.id)
+
+// One hooked by its number has an id once the server has it.
+private fun Trailer.same(other: Trailer): Boolean =
+    if ("trailerId" in ref && "trailerId" in other.ref) ref == other.ref else unit.equals(other.unit, ignoreCase = true)
+
+/** The trailers on the truck once [action] is done. */
+internal fun List<Trailer>.with(action: Action): List<Trailer> = when (action) {
+    is Action.Hook -> if (any(action.trailer::same)) this else this + action.trailer
+    is Action.Drop -> filterNot(action.trailer::same)
+    else -> this
+}

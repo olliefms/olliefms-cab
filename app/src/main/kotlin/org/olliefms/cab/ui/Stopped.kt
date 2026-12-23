@@ -58,6 +58,9 @@ interface Doing {
     fun act(action: Action, said: String)
     fun checkCall(now: TripNow, status: CallStatus, reason: String?, eta: Instant?)
     fun navigate(stop: TripStop)
+
+    /** Opens a `geo:` link. */
+    fun map(geo: String)
     fun now(): Instant
 
     /** Free trailers by the start of their number; null without an answer. */
@@ -184,14 +187,14 @@ private fun StopPage(trip: TripNow, stop: TripStop, miles: String?, tips: List<T
                         eta != null -> Fact("ETA", clock(eta, stop.timezone, now), 36, each, if ((stop.lateBy(eta) ?: 0) > 0) p.warn else p.good, lines = 2)
                     }
                 }
-                tips.filter { it.hazard }.takeIf { it.isNotEmpty() }?.let { Tips(it, Modifier.border(3.dp, p.warn, RoundedCornerShape(14.dp))) }
+                tips.filter { it.hazard }.takeIf { it.isNotEmpty() }?.let { Tips(it, doing, Modifier.border(3.dp, p.warn, RoundedCornerShape(14.dp))) }
                 val notes = stop.details()
                 if (notes.isNotEmpty()) {
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.card).padding(18.dp, 14.dp)) {
                         Words(notes.joinToString("\n"), 24, weight = FontWeight.SemiBold, lines = Int.MAX_VALUE)
                     }
                 }
-                tips.filterNot { it.hazard }.takeIf { it.isNotEmpty() }?.let { Tips(it) }
+                tips.filterNot { it.hazard }.takeIf { it.isNotEmpty() }?.let { Tips(it, doing) }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -228,13 +231,16 @@ internal fun rememberOnce(): (() -> Unit) -> Unit {
 }
 
 @Composable
-private fun Tips(tips: List<Tip>, modifier: Modifier = Modifier) {
+private fun Tips(tips: List<Tip>, doing: Doing, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.card).padding(18.dp, 14.dp), Arrangement.spacedBy(12.dp)) {
         tips.forEach {
-            Column {
-                Words(it.text, 24, color = if (it.hazard) p.warn else p.ink, weight = FontWeight.Bold, lines = Int.MAX_VALUE)
-                Words(it.trust, 20, color = p.dim, weight = FontWeight.SemiBold, lines = 2)
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Words(it.text, 24, color = if (it.hazard) p.warn else p.ink, weight = FontWeight.Bold, lines = Int.MAX_VALUE)
+                    Words(it.trust, 20, color = p.dim, weight = FontWeight.SemiBold, lines = 2)
+                }
+                it.geo?.let { geo -> Press("Map", { doing.map(geo) }, Modifier.width(96.dp), 64.dp, 24) }
             }
         }
     }

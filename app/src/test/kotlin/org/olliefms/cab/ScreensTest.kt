@@ -11,9 +11,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
+import java.time.Duration
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -39,7 +41,7 @@ import org.olliefms.cab.ui.SetupScreen
 import org.olliefms.cab.ui.StoppedScreen
 import org.olliefms.sdk.models.AvailableTrailer
 import org.olliefms.sdk.models.FacilityTip
-import org.olliefms.sdk.models.HookTrailers
+import org.olliefms.sdk.models.FacilityTipPlace
 import org.olliefms.sdk.models.Trip
 import org.olliefms.sdk.models.TripStop
 import org.olliefms.sdk.models.TripStopFacility
@@ -47,6 +49,7 @@ import org.olliefms.sdk.models.TripStopFacilityAddress
 import org.olliefms.sdk.models.TripStopFacilityContactsItem
 import org.olliefms.sdk.models.TripTipsItemsItem
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.annotation.GraphicsMode
 
 private const val WIDE = "w1280dp-h752dp-mdpi"
@@ -68,6 +71,7 @@ class ScreensTest {
         override fun act(action: Action, said: String) { did += action }
         override fun checkCall(now: TripNow, status: CallStatus, reason: String?, eta: Instant?) { did.add(listOf(status, reason, eta)) }
         override fun navigate(stop: TripStop) { did += stop.id }
+        override fun map(geo: String) { did += geo }
         override fun now(): Instant = this@ScreensTest.now
         override suspend fun findTrailers(unit: String) = if (offline) null else listOf(
             AvailableTrailer("a1", "5340", "dry_van", "company", null, null, null, null, "f3"),
@@ -107,13 +111,13 @@ class ScreensTest {
     )
 
     private fun tip(topic: String, answer: String?, text: String?, status: String) = FacilityTip(
-        id = topic, facilityId = "f2", topic = topic, answer = answer, text = text, place = null, photoIds = emptyList(), source = "driver",
+        id = topic, facilityId = "f2", topic = topic, answer = answer, text = text, place = FacilityTipPlace(35.1, -90.0).takeIf { topic == "hazard" }, photoIds = emptyList(), source = "driver",
         mine = false, canChange = false, myVote = null, status = status, doubts = emptyList(), confirmations = 1, reports = 0,
         lastConfirmedAt = "2026-12-20T12:00:00Z", checkedAt = null, createdAt = "2026-12-20T12:00:00Z",
     )
 
     private val hooked = listOf(Trailer.numbered("5312").copy(type = "dry_van"))
-    private val crew = listOf(HoursLeft("d", "Dale Harris", 247, 390, 2_130, "driving", "2026-12-23T18:05:00Z"), HoursLeft("e", "Ana Ruiz"))
+    private val crew = listOf(HoursLeft("d", "Dale Harris", 247, 390, 2_130, "driving", "2026-12-23T18:05:00Z", null, now.toString()), HoursLeft("e", "Ana Ruiz"))
 
     private fun show(day: Boolean = false, content: @Composable () -> Unit) = compose.setContent { CabTheme(day, content) }
     private fun picture(name: String) = compose.onRoot().captureRoboImage("build/screens/$name.png")
@@ -211,15 +215,17 @@ class ScreensTest {
         press("Trailer")
         picture("$name-hooked")
         press("Drop")
-        assertEquals(HookTrailers(emptyList(), "f2"), (did.single() as Action.Trailers).hook)
+        assertEquals(Action.Drop(hooked.single(), "f2"), did.single())
         s.value = s.value.copy(trailers = emptyList())
         compose.waitUntil { compose.onAllNodesWithText("5298").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Reefer, Landstar, here").assertExists()
         picture("$name-free")
         compose.onAllNodesWithText("Hook")[0].performClick()
-        assertEquals("5298", (did.last() as Action.Trailers).after.single().unit)
+        assertEquals("5298", (did.last() as Action.Hook).trailer.unit)
         compose.onNodeWithContentDescription("Trailer number").performTextInput("77")
-        compose.waitUntil { compose.onAllNodesWithText("New trailer 77").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil { compose.onAllNodesWithText("Hook 77").fetchSemanticsNodes().isNotEmpty() }
+        picture("$name-number")
+        press("Add as a new trailer")
         picture("$name-new")
         compose.onNodeWithText("Hook 77").assertIsNotEnabled()
     }
@@ -239,7 +245,7 @@ class ScreensTest {
         compose.onNodeWithContentDescription("Trailer number").performTextInput("88")
         compose.waitUntil { compose.onAllNodesWithText("Hook 88").fetchSemanticsNodes().isNotEmpty() }
         press("Hook 88")
-        assertEquals("88", (did.single() as Action.Trailers).after.single().unit)
+        assertEquals("88", (did.single() as Action.Hook).trailer.unit)
     }
 
     private fun hours(name: String) {
@@ -253,7 +259,31 @@ class ScreensTest {
         val sent = (did.single() as Action.Hours).hours
         assertEquals(listOf("d", "driving", 250L, 390L, 2_130L), listOf(sent.driverId, sent.status, sent.driveMinutes, sent.windowMinutes, sent.cycleMinutes))
         press("Ana Ruiz")
-        compose.onNodeWithText("11:00").assertExists()
+        compose.onNodeWithText("11:00").assertDoesNotExist()
+        compose.onNodeWithText("Planning only, not entered").assertExists()
+        picture("$name-unknown")
+        repeat(3) { compose.onAllNodesWithText("Set")[0].performScrollTo().performClick() }
+        // Still no duty status.
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        press("Off duty")
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+        press("Save")
+        assertEquals(listOf("e", "off_duty", 660L, 840L), (did.last() as Action.Hours).hours.run { listOf(driverId, status, driveMinutes, windowMinutes) })
+    }
+
+    @Test
+    fun `hours count down while the page is open, and old ones must be set again`() {
+        val s = mutableStateOf(state().copy(hours = crew.take(1)))
+        show { StoppedScreen(s.value, now, doing) }
+        press("Hours")
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        s.value = s.value.copy(hours = listOf(crew[0].copy(drive = 60)))
+        compose.onNodeWithText("1:00").assertExists()
+        s.value = s.value.copy(hours = listOf(crew[0].copy(readAt = now.minusSeconds(3_600).toString())))
+        press("Off duty")
+        compose.onAllNodesWithText("Set").fetchSemanticsNodes().size.let { assertEquals(3, it) }
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        picture("hours-old")
     }
 
     @Test
