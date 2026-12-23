@@ -152,7 +152,8 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
                         .padding(horizontal = 16.dp, vertical = 13.dp),
                 ) {
                     val ink = if (left) p.dim else p.ink
-                    Words(s.place.ifBlank { s.name }, 26, color = ink, weight = FontWeight.Bold)
+                    Words(s.name, 26, color = ink, weight = FontWeight.Bold)
+                    listOf(s.street, s.town).filter { it.isNotBlank() }.forEach { Words(it, 21, color = ink, weight = FontWeight.SemiBold) }
                     Words(listOfNotNull(s.kind, if (left) "left" else s.appointment(now)).joinToString(", "), 21, color = ink, weight = FontWeight.SemiBold)
                 }
             }
@@ -162,7 +163,7 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
     }
 }
 
-private const val SHOWN = 7
+private const val SHOWN = 4
 
 @Composable
 private fun StopPage(trip: TripNow, stop: TripStop, miles: String?, tips: List<Tip>, now: Instant, doing: Doing, modifier: Modifier) {

@@ -19,8 +19,9 @@ import org.olliefms.cab.core.clock
 import org.olliefms.cab.core.etaAt
 import org.olliefms.cab.core.kind
 import org.olliefms.cab.core.lateBy
-import org.olliefms.cab.core.place
 import org.olliefms.cab.core.span
+import org.olliefms.cab.core.street
+import org.olliefms.cab.core.town
 
 /** "50 min early" and its colour; null without both an ETA and an appointment. */
 @Composable
@@ -57,8 +58,9 @@ fun DrivingScreen(state: CabState, now: Instant, parked: (() -> Unit)? = null) {
         val miles = state.milesTo(stop, now)
         Column {
             Words(stop.kind, if (narrow) 26 else 30, color = p.dim, weight = FontWeight.Bold)
-            Words(stop.place.ifBlank { stop.name }, if (narrow) 48 else 84, lines = if (parked == null) 2 else 1)
-            if (stop.place.isNotBlank()) Words(stop.name, if (narrow) 28 else 38, weight = FontWeight.SemiBold)
+            Words(stop.name, if (narrow) 40 else 68, lines = if (parked == null && narrow) 2 else 1)
+            if (stop.street.isNotBlank()) Words(stop.street, if (narrow) 30 else 48, weight = FontWeight.Bold, lines = if (parked == null) 2 else 1)
+            if (stop.town.isNotBlank()) Words(stop.town, if (narrow) 30 else 48, weight = FontWeight.Bold)
             if (narrow && miles != null) Words(miles, 48, Modifier.padding(top = 10.dp))
         }
         val eta = stop.etaAt()?.let { clock(it, stop.timezone, now) }
