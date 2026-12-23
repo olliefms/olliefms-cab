@@ -68,6 +68,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // The same library for a computer, in place of the tablet's (below).
     testImplementation("org.conscrypt:conscrypt-openjdk-uber:2.10.0")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.test.ext:junit:1.3.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")

@@ -11,12 +11,12 @@ import org.conscrypt.Conscrypt
 
 /**
  * Agrees on keys the post-quantum way (X25519MLKEM768) with a server that can, so that a recording of what the
- * tablet sends can't be opened later. Android's own TLS does not do it as of Android 17, so the app brings
- * Conscrypt. Which certificates are trusted stays Android's to say.
+ * tablet sends can't be opened later. Android's own TLS does not do it up to Android 17, so the app brings
+ * Conscrypt. Which certificates are trusted stays Android's to say; [authorities] is for tests.
  */
-fun OkHttpClient.Builder.postQuantum(): OkHttpClient.Builder = try {
+fun OkHttpClient.Builder.postQuantum(authorities: KeyStore? = null): OkHttpClient.Builder = try {
     val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-        .apply { init(null as KeyStore?) }.trustManagers.filterIsInstance<X509TrustManager>().first()
+        .apply { init(authorities) }.trustManagers.filterIsInstance<X509TrustManager>().first()
     val tls = SSLContext.getInstance("TLS", Conscrypt.newProvider()).apply { init(null, arrayOf(trust), null) }
     sslSocketFactory(tls.socketFactory, trust)
 } catch (e: GeneralSecurityException) {
