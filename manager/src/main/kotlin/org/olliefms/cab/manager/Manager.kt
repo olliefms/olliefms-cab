@@ -23,8 +23,8 @@ class Apply : BroadcastReceiver() {
             val granted = policy.setPermissionGrantState(admin, CAB, permission, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
             done += "${permission.substringAfterLast('.')}=$granted"
         }
+        // Android 16 applies this a moment later, so asking for it back here says no. The test tries to uninstall instead.
         policy.setUninstallBlocked(admin, CAB, true)
-        done += "uninstallBlocked=${policy.isUninstallBlocked(admin, CAB)}"
         if (Build.VERSION.SDK_INT >= 30) {
             policy.setUserControlDisabledPackages(admin, listOf(CAB))
             done += "userControlDisabled=${CAB in policy.getUserControlDisabledPackages(admin)}"
