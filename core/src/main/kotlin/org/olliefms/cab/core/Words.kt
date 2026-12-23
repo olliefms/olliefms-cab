@@ -53,6 +53,18 @@ fun TripStop.arrivedAt(): Instant? = actualArrival?.instant()
 
 fun TripStop.leftAt(): Instant? = actualDeparture?.instant()
 
+/** The truck, for the line at the top of every screen. */
+fun CabState.truckLine(): String = self.truck?.unitNumber?.let { "Truck $it" }.orEmpty()
+
+/** What is hooked and who is seated: "Trailer 5312 / Dale Harris / Ana Ruiz", or "Trailer 5312 / D. Harris / A. Ruiz" when [short]. */
+fun CabState.behindAndAboard(short: Boolean = false): String {
+    val units = if (self.tablet.trailers) trailers.map { it.unit } else emptyList()
+    val hooked = if (units.isEmpty()) null else (if (units.size == 1) "Trailer " else "Trailers ") + units.joinToString(" + ")
+    val names = self.roster.mapNotNull { it.name?.trim()?.ifEmpty { null } }
+        .map { if (short && ' ' in it) "${it.first()}. ${it.substringAfter(' ').trim()}" else it }
+    return (listOfNotNull(hooked) + names).joinToString(" / ")
+}
+
 /** What to say with no stop ahead. A trip that ends on a waypoint stays open: the office has still to say where next. */
 fun CabState.idle(): String =
     trips.map(::TripNow).filter { it.stops.isNotEmpty() && it.current == null }
