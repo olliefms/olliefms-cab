@@ -44,7 +44,8 @@ class CabTest {
                     path == "/v1/hos/available" -> json("""{"items":[{"driver":{"id":"d","name":"Dale Harris"},"now":{"driveMinutes":247,"windowMinutes":390,
                         "cycleMinutes":2130,"breakMinutes":200,"drivableMinutes":200},"unusable":null,"entered":{"id":"h","driverId":"d","asOf":"2026-12-23T17:00:00Z",
                         "status":"driving","driveMinutes":300,"windowMinutes":450,"cycleMinutes":2190,"breakMinutes":null,"restingSince":null,"recapMinutes":[],
-                        "split":null,"source":"device","notes":null,"createdBy":"p","createdAt":"2026-12-23T17:00:00Z"}}],"nextCursor":null}""")
+                        "split":null,"source":"device","notes":null,"createdBy":"p","createdAt":"2026-12-23T17:00:00Z"}},{"driver":{"id":"e","name":"Ana Ruiz"},"now":null,
+                        "unusable":"none_entered","entered":null}],"nextCursor":null}""")
                     path == "/v1/trips" && tripsDown -> MockResponse().setResponseCode(500)
                     path == "/v1/trips" -> json("""{"items":${OllieJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(Trip.serializer()), trips)},"nextCursor":null}""")
                     refusing && path.startsWith("/v1/trips/t/stops/") -> MockResponse().setResponseCode(409)

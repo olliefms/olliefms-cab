@@ -77,6 +77,21 @@ class OutboxTest {
     }
 
     @Test
+    fun `a refused field says what is wrong with it`() = runBlocking {
+        val box = outbox()
+        box.add(arrive("a"))
+        time = time.plusSeconds(8)
+        server.enqueue(
+            problem(400, "validation").setBody(
+                """{"type":"https://olliefms.org/problems/validation","title":"Validation failed","status":400,"detail":"One or more fields are invalid",
+                    "errors":[{"path":"trailers.0.unitNumber","message":"No trailer 88 is recorded: give ownerName, ownership and type to add it"}]}""",
+            ),
+        )
+        box.flush()
+        assertEquals("No trailer 88 is recorded", box.refused().single().reason)
+    }
+
+    @Test
     fun `a page from the truck stop's Wi-Fi, or a lost sign-in, loses nothing`() = runBlocking {
         val box = outbox()
         box.add(arrive("a"))

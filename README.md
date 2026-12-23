@@ -3,8 +3,9 @@
 The truck's own Android tablet app, for
 [olliefms-server](https://github.com/olliefms/olliefms-server). The fleet pairs
 a tablet to a truck; no driver signs in. It sends the truck's location, shows
-the trip, and lets each company choose what else it does. It is not an
-electronic logbook.
+the trip, and lets each company choose what else it does: check calls, hooking
+and dropping trailers, and each driver's hours left. The hours are for planning
+only: it is not an electronic logbook.
 
 The drivers' phone app and the [office app](https://github.com/olliefms/olliefms-app)
 are separate.
@@ -33,7 +34,8 @@ in OllieFMS for the whole company or for one truck. Points and entries made
 without signal are kept on the tablet and sent later, with their own times.
 
 While the truck moves, the screen shows only the next stop, and no setting
-changes that. If the GPS is lost for five minutes, a "Parked" button lets the
+changes that. Stopped, it shows what other drivers said about the stop, hazards
+first. If the GPS is lost for five minutes, a "Parked" button lets the
 driver unlock it.
 
 To move a tablet to another truck, retire it in OllieFMS. It then asks for a new

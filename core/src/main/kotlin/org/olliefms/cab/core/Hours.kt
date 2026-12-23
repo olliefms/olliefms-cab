@@ -2,8 +2,14 @@ package org.olliefms.cab.core
 
 import java.time.Instant
 import kotlinx.serialization.Serializable
-import org.olliefms.sdk.models.HosAvailable
+import kotlinx.serialization.serializer
+import org.olliefms.sdk.Decode
+import org.olliefms.sdk.OllieClient
+import org.olliefms.sdk.Operations
+import org.olliefms.sdk.Page
+import org.olliefms.sdk.models.HosAvailableDriver
 import org.olliefms.sdk.models.HosHoursCreate
+import org.olliefms.sdk.models.HosHoursLeft
 
 /** What a driver has left, for planning only: never a log or a record of duty status. Minutes; null when not known. */
 @Serializable
@@ -22,11 +28,20 @@ data class HoursLeft(
         const val SHIFT = 840L
         const val CYCLE = 4_200L
 
-        fun of(h: HosAvailable) = HoursLeft(
-            h.driver.id, h.driver.name, h.now?.driveMinutes, h.now?.windowMinutes, h.now?.cycleMinutes, h.entered.status, h.entered.asOf,
-        )
     }
 }
+
+// The SDK's own model has `entered` never null, but it is until somebody enters hours, and then nothing decodes.
+@Serializable
+private data class Available(val driver: HosAvailableDriver, val entered: Entered?, val now: HosHoursLeft?) {
+    @Serializable
+    data class Entered(val status: String, val asOf: String)
+}
+
+internal suspend fun OllieClient.hoursLeft(): List<HoursLeft> =
+    transport.call(Operations.hosAvailable, mapOf(), listOf(), null, Decode.Json(serializer<Page<Available>>())).items.map {
+        HoursLeft(it.driver.id, it.driver.name, it.now?.driveMinutes, it.now?.windowMinutes, it.now?.cycleMinutes, it.entered?.status, it.entered?.asOf)
+    }
 
 fun enterHours(driverId: String, status: String, drive: Long, shift: Long, cycle: Long, at: Instant): Action.Hours =
     Action.Hours(HosHoursCreate(driverId = driverId, asOf = at.stamp(), status = status, driveMinutes = drive, windowMinutes = shift, cycleMinutes = cycle))

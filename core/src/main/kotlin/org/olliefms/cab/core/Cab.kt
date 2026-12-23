@@ -24,6 +24,7 @@ import org.olliefms.sdk.OllieAuthException
 import org.olliefms.sdk.OllieClient
 import org.olliefms.sdk.OllieException
 import org.olliefms.sdk.OllieJson
+import org.olliefms.sdk.OllieResponseException
 import org.olliefms.sdk.RequestOptions
 import org.olliefms.sdk.RetryPolicy
 import org.olliefms.sdk.auth.DeviceCredential
@@ -194,7 +195,7 @@ class Cab(
                 Known(
                     self, trips,
                     if (self.tablet.trailers) part(known.trailers) { client.me.equipment().trailers.map(Trailer::of) } else emptyList(),
-                    if (self.tablet.hours) part(known.hours) { client.hos.available().items.map(HoursLeft::of) } else emptyList(),
+                    if (self.tablet.hours) part(known.hours) { client.hoursLeft() } else emptyList(),
                     if (may) part(known.tips) { TripNow.of(trips)?.let { client.trips.tips(it.trip.id).items }.orEmpty() } else emptyList(),
                 ),
             )
@@ -218,6 +219,8 @@ class Cab(
     private suspend fun <T> part(old: List<T>, read: suspend () -> List<T>): List<T> = try {
         read()
     } catch (_: OllieApiException) {
+        old
+    } catch (_: OllieResponseException) {
         old
     }
 

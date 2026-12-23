@@ -149,7 +149,7 @@ class Outbox(
                         // The server took it before, and what it asks of a repeat has changed since.
                         e.code == "idempotency-mismatch" -> onSent(queued)
                         e.isFinal() || e.isFault() && lasting(queued) -> locked {
-                            save(name.substringBefore('.') + REFUSED, JSON.encodeToString(Refused.serializer(), Refused(queued, e.code, e.detail ?: e.title)))
+                            save(name.substringBefore('.') + REFUSED, JSON.encodeToString(Refused.serializer(), Refused(queued, e.code, e.reason())))
                         }
                         // Not from the server itself, or it no longer knows this tablet: the rest would fare the same.
                         e.type == null || e.status == 401 -> throw e
@@ -180,6 +180,9 @@ class Outbox(
 
     // A fault in the server that a day has not mended is not going to be.
     private fun lasting(queued: Queued) = queued.failingSince?.let { now().toEpochMilli() - it > 86_400_000 } == true
+
+    // The detail of a refused field is only that some field is wrong. What follows "give" is for programs.
+    private fun OllieApiException.reason() = fields.firstOrNull()?.message?.substringBefore(": give ") ?: detail ?: title
 
     private fun OllieApiException.isFault() = status == 500 && type != null
 
