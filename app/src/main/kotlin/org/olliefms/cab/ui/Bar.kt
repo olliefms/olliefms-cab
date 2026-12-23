@@ -21,48 +21,51 @@ import java.time.Instant
 import java.time.ZoneId
 import org.olliefms.cab.Truck
 import org.olliefms.cab.core.CabState
-import org.olliefms.cab.core.behindAndAboard
+import org.olliefms.cab.core.aboard
 import org.olliefms.cab.core.clock
-import org.olliefms.cab.core.truckLine
 
-/** What to say about location and signal, the worst first; in a few letters where it is [tight]. */
+/** What to say about location and signal, the worst first. */
 @Composable
-fun standing(state: CabState, truck: Truck, tight: Boolean = false) = LocalPalette.current.let { p ->
+private fun standing(state: CabState, truck: Truck) = LocalPalette.current.let { p ->
     when {
         !truck.on -> "Location off" to p.warn
         !truck.located -> "No GPS" to p.warn
         truck.paused -> "Location paused" to p.warn
-        !state.online && state.waiting > 0 -> (if (tight) "${state.waiting} to send" else "No signal, ${state.waiting} to send") to p.warn
-        !state.online -> "No signal" to p.warn
+        !state.online -> (if (state.waiting > 0) "No signal, ${state.waiting} to send" else "No signal") to p.warn
         else -> "Location on" to p.good
     }
 }
 
+/**
+ * The top of every screen: the truck, what it pulls and who is in it, and how location and signal stand.
+ * Beside another app it is one small line, only while parked, and what is wrong goes under it.
+ */
 @Composable
 fun Bar(state: CabState, truck: Truck, now: Instant) {
     val p = LocalPalette.current
-    val narrow = LocalNarrow.current
-    val truckLine = state.truckLine()
-    val rest = listOf(state.behindAndAboard(), state.behindAndAboard(short = true))
-    Column(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 28.dp), Arrangement.Center) {
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(if (narrow) 16.dp else 28.dp), Alignment.CenterVertically) {
-            if (!narrow) state.logo?.let { Logo(it, state.self.brand?.name.orEmpty()) }
-            // No room beside the rest in a narrow pane: what follows the truck goes under it there.
-            Fit(if (narrow) listOf(truckLine) else rest.map { listOf(truckLine, it).filter(String::isNotEmpty).joinToString(" / ") }, 22, Modifier.weight(1f))
-            val (text, color) = standing(state, truck, tight = narrow)
-            Words(text, 22, color = color, weight = FontWeight.SemiBold)
-            Words(clock(now, ZoneId.systemDefault().id, now), 26)
+    val aboard = listOf(state.aboard(), state.aboard(short = true))
+    val (text, color) = standing(state, truck)
+    if (LocalNarrow.current) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp)) {
+            if (!truck.driving && aboard.first().isNotEmpty()) Fit(aboard, 18, Modifier.fillMaxWidth().padding(top = 10.dp), lines = 2)
+            if (!truck.located || truck.paused || !state.online) Words(text, 22, Modifier.padding(top = 8.dp), color, FontWeight.Bold)
         }
-        if (narrow && rest.first().isNotEmpty()) Fit(rest, 18, Modifier.fillMaxWidth())
+        return
+    }
+    Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 28.dp), Arrangement.spacedBy(28.dp), Alignment.CenterVertically) {
+        state.logo?.let { Logo(it, state.self.brand?.name.orEmpty()) }
+        Fit(aboard, 22, Modifier.weight(1f))
+        Words(text, 22, color = color, weight = FontWeight.SemiBold)
+        Words(clock(now, ZoneId.systemDefault().id, now), 26)
     }
     Box(Modifier.fillMaxWidth().height(2.dp).background(p.line))
 }
 
-/** The first of [ways] to say it that fits on the line, or the last one cut short. */
+/** The first of [ways] to say it that fits on the line, or the last one on as many [lines] as it may have. */
 @Composable
-private fun Fit(ways: List<String>, size: Int, modifier: Modifier) = BoxWithConstraints(modifier) {
+private fun Fit(ways: List<String>, size: Int, modifier: Modifier, lines: Int = 1) = BoxWithConstraints(modifier) {
     val measurer = rememberTextMeasurer()
     val style = LocalTextStyle.current.copy(fontSize = size.sp, fontWeight = FontWeight.Bold)
     val said = ways.firstOrNull { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width <= constraints.maxWidth } ?: ways.last()
-    Words(said, size, weight = FontWeight.Bold)
+    Words(said, size, weight = FontWeight.Bold, lines = lines)
 }
