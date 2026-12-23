@@ -22,6 +22,7 @@ The design record, with the reasons, is https://claude.ai/artifact/RSjKocoLeyRxF
 - `app/`: the Android app.
   - `CabService.kt`: runs for as long as the tablet is on; location, sending and the notification live here.
   - `Restart.kt`: starts it again after a reboot, an update, or Android closing the app.
+  - `Tls.kt`: post-quantum key exchange, from Conscrypt. Every connection goes through `CabApp.http`, which has it.
   - `ui/`: the screens, in Compose. `Theme.kt` has every colour, and scales each screen from one of two boards
     (1280 by 800, or 420 by 800 for a split screen). Sizes in the screens are the board's.
 - `sdk-version`: the commit of olliefms-sdk this builds against. `scripts/get-sdk.sh` puts its source in `.sdk/`.
