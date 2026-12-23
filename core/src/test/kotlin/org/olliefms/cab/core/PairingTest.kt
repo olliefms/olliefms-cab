@@ -16,6 +16,9 @@ class PairingTest {
     @Test
     fun `takes a typed code however it is typed`() {
         assertEquals(expected, PairingLink.typed(" fleet.example.com ", "7kq4m x2b9t"))
+        assertEquals("https://trial.olliefms.com", PairingLink.typed(" Trial ", "7KQ4MX2B9T")?.server)
+        assertNull(PairingLink.typed("two words", "7KQ4MX2B9T"))
+        assertNull(PairingLink.typed("", "7KQ4MX2B9T"))
     }
 
     @Test

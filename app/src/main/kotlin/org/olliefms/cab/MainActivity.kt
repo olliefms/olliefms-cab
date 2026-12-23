@@ -154,12 +154,16 @@ class MainActivity : ComponentActivity() {
             Need.NOTIFICATIONS -> if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else return
             Need.BATTERY -> return show(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri()))
         }
+        ask(need.name, permissions)
+    }
+
+    private fun ask(name: String, permissions: Array<String>) {
         // Refused for good, Android no longer asks: its settings page is the only way.
         val asked = getPreferences(MODE_PRIVATE)
-        if (asked.getBoolean(need.name, false) && permissions.none(::shouldShowRequestPermissionRationale)) {
+        if (asked.getBoolean(name, false) && permissions.none(::shouldShowRequestPermissionRationale)) {
             return show(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
         }
-        asked.edit { putBoolean(need.name, true) }
+        asked.edit { putBoolean(name, true) }
         asking.launch(permissions)
     }
 
@@ -231,7 +235,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        LaunchedEffect(Unit) { if (!camera.value && packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) asking.launch(arrayOf(Manifest.permission.CAMERA)) }
         PairScreen(
             busy, problem,
             if (camera.value) { modifier ->
@@ -245,6 +248,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             } else null,
+            if (packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) ({ ask("CAMERA", arrayOf(Manifest.permission.CAMERA)) }) else null,
             pair,
         )
     }

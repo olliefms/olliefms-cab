@@ -20,11 +20,13 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.olliefms.sdk.OllieApi
 import org.olliefms.sdk.OllieApiException
+import org.olliefms.sdk.OllieJson
 import org.olliefms.sdk.Opt
 import org.olliefms.sdk.RequestOptions
 import org.olliefms.sdk.RetryPolicy
 import org.olliefms.sdk.models.CheckCallCreate
 import org.olliefms.sdk.models.HookTrailers
+import org.olliefms.sdk.models.HookTrailersTrailersItem
 import org.olliefms.sdk.models.HosHoursCreate
 import org.olliefms.sdk.models.TripStopPatch
 
@@ -228,7 +230,7 @@ class Outbox(
                 // The server takes the whole set. Starting from the one it has now keeps what the office changed meanwhile.
                 val on = api.me.equipment(RequestOptions(retry = RetryPolicy.NONE)).trailers.map(Trailer::of)
                 val after = on.with(a)
-                if (after != on) api.me.hookTrailers(HookTrailers(after.map { it.ref }, (a as? Action.Drop)?.facilityId), options)
+                if (after != on) api.me.hookTrailers(HookTrailers(after.map { OllieJson.decodeFromJsonElement(HookTrailersTrailersItem.serializer(), it.ref) }, (a as? Action.Drop)?.facilityId), options)
             }
             is Action.Hours -> api.hos.hours.create(a.hours, options)
         }

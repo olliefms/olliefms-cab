@@ -21,7 +21,8 @@ Android 10 or newer, with GPS. The server must have an `https` address.
 
 1. Install the app and open it.
 2. In OllieFMS, open Settings, Truck tablets, and add a tablet to the truck.
-   Scan the code it shows, or type the server's address and the code.
+   Scan the code it shows, or type the server's address and the code. For a company on
+   olliefms.com, its name there is enough.
 3. Allow what the app asks for. "Allow all the time" and "Run in the background"
    let location start again by itself after the tablet restarts. With a screen
    lock, Android waits until somebody unlocks the tablet once: use none on a

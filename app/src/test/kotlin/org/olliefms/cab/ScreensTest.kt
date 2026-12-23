@@ -116,7 +116,7 @@ class ScreensTest {
             Trip(
                 id = "trip", tripNumber = "4471", status = "in_transit", truck = null, drivers = emptyList(), trailers = emptyList(),
                 previousTripId = null, loadedMiles = null, deadheadMiles = null, loadedMilesSource = null, deadheadMilesSource = null, notes = null, dispatch = null, startedAt = null,
-                deliveredAt = null, unscheduledStops = 0, completion = null, cancellation = null, createdBy = "u",
+                deliveredAt = null, unscheduledStops = 0, planVersion = null, trailersFollowTruck = true, completion = null, cancellation = null, createdBy = "u",
                 createdAt = "2026-12-23T00:00:00Z", updatedAt = "2026-12-23T00:00:00Z",
                 stops = listOf(
                     stop("1", 1, "pickup", "Ridgeway Packaging", "Louisville", "KY", "2026-12-23T08:00:00-06:00", left = "2026-12-23T08:10:00-06:00"),
@@ -497,9 +497,21 @@ class ScreensTest {
 
     @Test
     fun `pairing by hand`() {
-        show { PairScreen(false, "Wrong or expired code", null) { did += it } }
+        show { PairScreen(false, "Wrong or expired code", null, null) { did += it } }
         compose.onNodeWithText("Pair").assertIsNotEnabled()
         picture("pair-typed")
+    }
+
+    @Test
+    fun `the camera is asked for only to scan`() {
+        show { PairScreen(false, null, null, { did += "camera" }) { did += it } }
+        assertTrue(did.isEmpty())
+        picture("pair")
+        press("Scan code")
+        press("Enter code instead")
+        press("Scan code")
+        assertEquals(listOf("camera", "camera"), did)
+        compose.onNodeWithText("Enter code instead").assertExists()
     }
 
     @Test

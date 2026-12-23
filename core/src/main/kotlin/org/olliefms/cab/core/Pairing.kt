@@ -20,9 +20,12 @@ data class PairingLink(val server: String, val code: String) {
             return typed(query["server"] ?: return null, query["code"] ?: return null)
         }
 
-        /** The same, typed by hand: the address may leave out https, and the code's case, spaces and hyphens don't matter. */
+        /**
+         * The same, typed by hand: the address may leave out https, and be just the company's name on olliefms.com.
+         * The code's case, spaces and hyphens don't matter.
+         */
         fun typed(server: String, code: String): PairingLink? {
-            val address = server.trim().let { if ("://" in it) it else "https://$it" }
+            val address = server.trim().let { if ("://" in it) it else if (COMPANY.matches(it)) "https://$it.olliefms.com" else "https://$it" }
             val url = address.toHttpUrlOrNull() ?: return null
             // The secret comes back over this address, so it is never sent in the clear.
             if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) return null
@@ -32,6 +35,7 @@ data class PairingLink(val server: String, val code: String) {
             return PairingLink(url.toString().trimEnd('/'), letters)
         }
 
+        private val COMPANY = Regex("[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
         private val CODE = Regex("[0-9A-HJKMNP-TV-Z]{10}")
     }
 }
