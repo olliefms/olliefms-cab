@@ -14,10 +14,10 @@ say() { echo "== $*"; }
 fail() {
   echo "FAILED: $*"
   adb shell dumpsys activity services $CAB | head -60 || true
-  adb emu geo fix -90.0 35.0 || true
+  adb shell am broadcast -n $MANAGER/.Gps || true
   adb shell settings get secure location_mode || true
   adb shell dumpsys location | head -80 || true
-  adb logcat -d -t 300 -s Cab:V ActivityManager:W AndroidRuntime:E DevicePolicyManager:V || true
+  adb logcat -d -t 300 -s Cab:V ActivityManager:W AndroidRuntime:E BroadcastQueue:W DevicePolicyManager:V || true
   exit 1
 }
 # Into a variable first: grep -q stops reading at the first match, which pipefail takes for a failure.
@@ -28,7 +28,7 @@ asked() { has "dumpsys notification --noredact" "Location stopped"; }
 # Whether Cab was given a location since the log was last cleared.
 arrives() {
   for _ in $(seq "$1"); do
-    adb emu geo fix -90.0 35.0 >/dev/null
+    adb shell am broadcast -n $MANAGER/.Gps >/dev/null
     has "logcat -d -s Cab:I" "Location arrives" && running && return 0
     sleep 2
   done
@@ -46,6 +46,7 @@ adb install $APK/debug/app-debug.apk
 adb install $APK/androidTest/debug/app-debug-androidTest.apk
 adb install -t manager/build/outputs/apk/debug/manager-debug.apk
 adb shell dpm set-device-owner $MANAGER/.Admin
+adb shell appops set $MANAGER android:mock_location allow
 
 # From Android 11 on, the policy switches location on.
 [ "$SDK" -ge 30 ] || adb shell settings put secure location_mode 3
