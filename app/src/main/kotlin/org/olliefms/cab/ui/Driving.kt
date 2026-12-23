@@ -7,12 +7,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.Instant
-import org.olliefms.cab.core.TripNow
+import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.appointment
 import org.olliefms.cab.core.clock
 import org.olliefms.cab.core.etaAt
@@ -35,7 +36,8 @@ fun margin(lateBy: Long?): Triple<String, String, Color>? {
 
 /** The screen while the truck moves: the next stop, to be read at a glance. Nothing here can be pressed. */
 @Composable
-fun DrivingScreen(trip: TripNow?, now: Instant) {
+fun DrivingScreen(state: CabState, now: Instant) {
+    val trip = state.now
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
     // Arrived and driving: the server has not seen the truck leave yet.
@@ -48,10 +50,12 @@ fun DrivingScreen(trip: TripNow?, now: Instant) {
             Words(if (trip == null) "No trip" else "Last stop", if (narrow) 56 else 96)
             return@Column
         }
+        val miles = state.milesTo(stop, now)
         Column {
             Words(stop.kind, if (narrow) 26 else 30, color = p.dim, weight = FontWeight.Bold)
             Words(stop.place.ifBlank { stop.name }, if (narrow) 48 else 84, lines = 2)
             if (stop.place.isNotBlank()) Words(stop.name, if (narrow) 28 else 38, weight = FontWeight.SemiBold)
+            if (narrow && miles != null) Words(miles, 48, Modifier.padding(top = 10.dp))
         }
         val eta = stop.etaAt()?.let { clock(it, stop.timezone, now) }
         val appointment = stop.appointment(now)
@@ -61,7 +65,10 @@ fun DrivingScreen(trip: TripNow?, now: Instant) {
             if (margin != null) Fact(margin.first, margin.second, 60, color = margin.third)
             if (appointment != null) Fact("Appointment", appointment, if (eta == null) 64 else 46, lines = 2)
         } else {
-            if (eta != null) Fact("Arrive", eta, 170)
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
+                if (eta != null) Fact("Arrive", eta, 170, Modifier.weight(1f, fill = false))
+                if (miles != null) Words(miles, if (eta == null) 110 else 72, Modifier.padding(bottom = 22.dp))
+            }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 if (appointment != null) Fact("Appointment", appointment, if (eta == null) 110 else 72, Modifier.weight(1f, fill = false), lines = 2)
                 if (margin != null) Fact(margin.first, margin.second, 72, color = margin.third)

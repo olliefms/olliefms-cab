@@ -4,7 +4,9 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.time.Duration
 import java.time.Instant
+import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,12 +24,17 @@ import org.olliefms.sdk.OllieAuthException
 import org.olliefms.sdk.OllieClient
 import org.olliefms.sdk.OllieException
 import org.olliefms.sdk.OllieJson
+import org.olliefms.sdk.RequestOptions
+import org.olliefms.sdk.RetryPolicy
 import org.olliefms.sdk.auth.DeviceCredential
 import org.olliefms.sdk.auth.TokenProvider
 import org.olliefms.sdk.models.Trip
 import org.olliefms.sdk.models.TripStop
 import org.olliefms.sdk.positions.FilePositionQueue
 import org.olliefms.sdk.positions.PositionReporter
+
+/** Miles by road to a stop, from where the server last saw the truck. */
+data class Miles(val stopId: String, val miles: Double, val at: Instant)
 
 /** What the screens show. */
 data class CabState(
@@ -42,8 +49,18 @@ data class CabState(
     val removed: Boolean = false,
     /** The oldest action the server would not take and nobody has dismissed. */
     val refused: Refused? = null,
+    val miles: Miles? = null,
 ) {
     val now: TripNow? get() = TripNow.of(trips)
+
+    /** "162 mi", or null when it is not known or too old to trust. */
+    fun milesTo(stop: TripStop, now: Instant): String? =
+        miles?.takeIf { it.stopId == stop.id && Duration.between(it.at, now) < MILES_LAST }?.let { "${it.miles.roundToLong()} mi" }
+
+    private companion object {
+        // A parked truck sends a point every 5 minutes.
+        val MILES_LAST: Duration = Duration.ofMinutes(10)
+    }
 }
 
 /**
@@ -117,7 +134,7 @@ class Cab(
     /** Sends and reads, until cancelled. [onScreen] says whether anybody can see the app. */
     suspend fun run(onScreen: () -> Boolean) {
         while (true) {
-            sync()
+            sync(onScreen())
             val state = mutable.value
             val wait = when {
                 state.removed -> 300_000L
@@ -130,8 +147,8 @@ class Cab(
         }
     }
 
-    /** Sends what is due, then reads this tablet and its trips. */
-    suspend fun sync() = syncing.withLock {
+    /** Sends what is due, then reads this tablet and its trips, and with [miles] how far the next stop is. */
+    suspend fun sync(miles: Boolean = false) = syncing.withLock {
         try {
             var stopped: OllieException? = null
             try {
@@ -148,6 +165,7 @@ class Cab(
             outbox.refused().filter { trips.have(it.queued.action) }.forEach { outbox.dismiss(it.queued.key) }
             failures = if (stopped == null) 0 else failures + 1
             mutable.update { it.copy(online = stopped == null || stopped is OllieApiException, removed = false) }
+            if (miles) readMiles(trips)
         } catch (e: OllieAuthException) {
             mutable.update { it.copy(online = e.status == 401, removed = e.status == 401) }
         } catch (e: OllieException) {
@@ -158,6 +176,21 @@ class Cab(
             failures++
         }
         show()
+    }
+
+    // Only worth showing: a server without a routing service, or one that is slow, changes nothing else.
+    private suspend fun readMiles(trips: List<Trip>) {
+        val trip = TripNow.of(trips) ?: return
+        val read = try {
+            val route = client.trips.route(trip.trip.id, RequestOptions(retry = RetryPolicy.NONE))
+            val leg = route.legs.firstOrNull { it.progress == "current" }
+            val left = route.truck?.milesToNextStop
+            val at = route.truck?.recordedAt?.instant()
+            if (leg == null || left == null || at == null) null else Miles(leg.stopId, left, at)
+        } catch (_: OllieException) {
+            return
+        }
+        mutable.update { it.copy(miles = read) }
     }
 
     // One at a time, or a slower one could put back what a later one took away.

@@ -61,7 +61,7 @@ import org.olliefms.cab.core.PairingLink
 import org.olliefms.cab.core.TripNow
 import org.olliefms.cab.core.checkCall
 import org.olliefms.cab.core.clock
-import org.olliefms.cab.core.place
+import org.olliefms.cab.core.geo
 import org.olliefms.cab.core.told
 import org.olliefms.cab.ui.CabTheme
 import org.olliefms.cab.ui.Doing
@@ -273,8 +273,7 @@ class MainActivity : ComponentActivity() {
                 override fun now(): Instant = app.now()
 
                 override fun navigate(stop: TripStop) {
-                    val to = listOf(stop.facility.name, stop.place).joinToString(", ")
-                    show(Intent(Intent.ACTION_VIEW, "geo:0,0?q=${android.net.Uri.encode(to)}".toUri()))
+                    show(Intent(Intent.ACTION_VIEW, stop.geo().toUri()))
                 }
             }
         }
@@ -282,7 +281,7 @@ class MainActivity : ComponentActivity() {
             if (!LocalNarrow.current) Bar(state, truck, now)
             else if (!truck.located || truck.paused || !state.online) Words(standing(state, truck).first, 22, Modifier.padding(26.dp, 12.dp, 26.dp, 0.dp), standing(state, truck).second, FontWeight.Bold)
             if (truck.driving) {
-                Box(Modifier.weight(1f)) { DrivingScreen(state.now, now) }
+                Box(Modifier.weight(1f)) { DrivingScreen(state, now) }
                 if (truck.lost) Press("Parked", app::parked, Modifier.fillMaxWidth().padding(26.dp, 0.dp, 26.dp, 22.dp), 104.dp, 36)
             }
             else StoppedScreen(state, now, doing) {

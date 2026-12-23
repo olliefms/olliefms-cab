@@ -1,5 +1,6 @@
 package org.olliefms.cab.core
 
+import java.net.URLEncoder
 import java.time.Instant
 import org.olliefms.sdk.models.TripStop
 
@@ -8,6 +9,32 @@ val TripStop.place: String get() = listOf(facility.city, facility.state).filter 
 
 /** "Delivery", "Empty move" */
 val TripStop.kind: String get() = type.replace('_', ' ').replaceFirstChar { it.uppercase() }
+
+/** "Delivery, live unload" */
+val TripStop.handling: String get() = listOfNotNull(kind, serviceType?.replace('_', ' ')).joinToString(", ")
+
+val TripStop.street: String get() = listOfNotNull(facility.address.line1, facility.address.line2).filter { it.isNotBlank() }.joinToString(", ")
+
+/** "Memphis, TN 38118" */
+val TripStop.town: String get() = listOfNotNull(place, facility.address.postalCode).filter { it.isNotBlank() }.joinToString(" ")
+
+/** What the driver needs at the gate and the dock, a line each. */
+fun TripStop.details(): List<String> = listOfNotNull(
+    load?.loadNumber?.let { "Load $it" },
+    (reference ?: loadStop?.reference)?.let { "$kind number $it" },
+    notes,
+    load?.specialInstructions,
+    facility.driverInstructions,
+).filter { it.isNotBlank() } + facility.contacts.map { c -> listOfNotNull(c.role, c.name, c.phone).filter { it.isNotBlank() }.joinToString(", ") }
+
+/** Where a GPS app is to go: the exact spot with the stop's name on it, else the address to look up. */
+fun TripStop.geo(): String {
+    fun plain(text: String) = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+    val lat = facility.lat
+    val lng = facility.lng
+    if (lat != null && lng != null) return "geo:$lat,$lng?q=$lat,$lng(${plain(facility.name)})"
+    return "geo:0,0?q=" + plain(listOf(street.ifBlank { facility.name }, town).filter { it.isNotBlank() }.joinToString(", "))
+}
 
 /** The appointment as a driver says it: "3:30 PM", or "2:00 PM to 4:00 PM" for a window. */
 fun TripStop.appointment(now: Instant): String? {

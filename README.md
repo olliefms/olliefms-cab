@@ -10,8 +10,8 @@ The drivers' phone app and the [office app](https://github.com/olliefms/olliefms
 are separate.
 
 **Status:** early. It pairs, sends location in the background and shows the
-trip, but has not run in a truck yet. Pairing needs an olliefms-server with
-pairing codes. There is no download yet: [build it](CONTRIBUTING.md).
+trip, but has not run in a truck yet. It needs an olliefms-server with
+pairing codes: update the server before the tablets. There is no download yet: [build it](CONTRIBUTING.md).
 
 ## Setting up a tablet
 

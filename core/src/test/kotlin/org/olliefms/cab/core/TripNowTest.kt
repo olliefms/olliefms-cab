@@ -8,11 +8,17 @@ import kotlin.test.assertTrue
 import org.olliefms.sdk.models.Trip
 import org.olliefms.sdk.models.TripStop
 import org.olliefms.sdk.models.TripStopFacility
+import org.olliefms.sdk.models.TripStopFacilityAddress
+import org.olliefms.sdk.models.TripStopFacilityContactsItem
 
 fun stop(id: String, position: Long, due: String? = null, arrived: String? = null, left: String? = null, skipped: Boolean = false) =
     TripStop(
         id = id, position = position, type = "delivery", name = id, label = null,
-        facility = TripStopFacility("f-$id", id, "Memphis", "TN"), timezone = "America/Chicago",
+        facility = TripStopFacility(
+            "f-$id", id, "Memphis", "TN", TripStopFacilityAddress("4100 Paper Mill Rd", null, "Memphis", "TN", "38118", "US"),
+            lat = null, lng = null, driverInstructions = null, contacts = emptyList(),
+        ),
+        timezone = "America/Chicago", appointmentKind = null, serviceType = null, reference = null,
         appointmentStart = due, appointmentEnd = null, unscheduled = false, load = null, loadStop = null, notes = null,
         eta = null, actualArrival = arrived, actualDeparture = left, skipped = skipped, lateMinutes = null,
         dwellMinutes = null, arrivalSource = null, departureSource = null, geofencePaused = false,
@@ -61,6 +67,25 @@ class TripNowTest {
         assertEquals("Thu 8:00 AM", clock(Instant.parse("2026-12-24T14:00:00Z"), "America/Chicago", noon))
         assertEquals("Dec 30 8:00 AM", clock(Instant.parse("2026-12-30T14:00:00Z"), "America/Chicago", noon))
         assertEquals(listOf("0 min", "50 min", "1 h", "2 h 5 min"), listOf(0L, -50L, 60L, 125L).map(::span))
+    }
+
+    @Test
+    fun `a GPS app gets the exact spot, or the address where there is none`() {
+        val s = stop("Halden Paper", 1)
+        assertEquals("geo:0,0?q=4100%20Paper%20Mill%20Rd%2C%20Memphis%2C%20TN%2038118", s.geo())
+        assertEquals("geo:35.1,-90.0?q=35.1,-90.0(Halden%20Paper)", s.copy(facility = s.facility.copy(lat = 35.1, lng = -90.0)).geo())
+    }
+
+    @Test
+    fun `what the gate and the dock ask for comes first, then who to call`() {
+        val s = stop("s", 1).run {
+            copy(
+                reference = "88123", serviceType = "live_unload", notes = " ",
+                facility = facility.copy(driverInstructions = "North gate", contacts = listOf(TripStopFacilityContactsItem(null, "Dock", "555-0100"))),
+            )
+        }
+        assertEquals(listOf("Delivery number 88123", "North gate", "Dock, 555-0100"), s.details())
+        assertEquals("Delivery, live unload", s.handling)
     }
 
     @Test

@@ -20,6 +20,7 @@ import org.junit.runner.RunWith
 import org.olliefms.cab.core.Action
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.CallStatus
+import org.olliefms.cab.core.Miles
 import org.olliefms.cab.core.TabletChoices
 import org.olliefms.cab.core.TabletSelf
 import org.olliefms.cab.core.TripNow
@@ -34,6 +35,8 @@ import org.olliefms.cab.ui.StoppedScreen
 import org.olliefms.sdk.models.Trip
 import org.olliefms.sdk.models.TripStop
 import org.olliefms.sdk.models.TripStopFacility
+import org.olliefms.sdk.models.TripStopFacilityAddress
+import org.olliefms.sdk.models.TripStopFacilityContactsItem
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -59,8 +62,12 @@ class ScreensTest {
     }
 
     private fun stop(id: String, position: Long, type: String, name: String, city: String, state: String, due: String, eta: String? = null, arrived: String? = null, left: String? = null, notes: String? = null) = TripStop(
-        id = id, position = position, type = type, name = name, label = null, facility = TripStopFacility("f$id", name, city, state),
-        timezone = "America/Chicago", appointmentStart = due, appointmentEnd = null, unscheduled = false, load = null, loadStop = null,
+        id = id, position = position, type = type, name = name, label = null, facility = TripStopFacility(
+            "f$id", name, city, state, TripStopFacilityAddress("4100 Paper Mill Rd", null, city, state, "38118", "US"), null, null,
+            driverInstructions = if (id == "2") "Scale out before leaving." else null,
+            contacts = if (id == "2") listOf(TripStopFacilityContactsItem("Maria", "Dock", "901-555-0100")) else emptyList(),
+        ),
+        timezone = "America/Chicago", appointmentKind = "appointment", serviceType = if (id == "2") "live_unload" else null, reference = if (id == "2") "88123" else null, appointmentStart = due, appointmentEnd = null, unscheduled = false, load = null, loadStop = null,
         notes = notes, eta = eta, actualArrival = arrived, actualDeparture = left, skipped = false, lateMinutes = null, dwellMinutes = null,
         arrivalSource = null, departureSource = null, geofencePaused = false, runningLateMinutes = null, etaOpensAt = null,
         facilityHours = null, appointmentRequired = null, facilityIssues = emptyList(),
@@ -82,6 +89,7 @@ class ScreensTest {
                 ),
             ),
         ),
+        miles = Miles("2", 161.6, now),
     )
 
     private fun show(day: Boolean = false, content: @Composable () -> Unit) = compose.setContent { CabTheme(day, content) }
@@ -90,7 +98,7 @@ class ScreensTest {
 
     @Test
     fun `driving has nothing to press`() {
-        show { DrivingScreen(state().now, now) }
+        show { DrivingScreen(state(), now) }
         compose.onAllNodes(hasClickAction()).assertCountEquals(0)
         compose.onNodeWithText("2:40 PM").assertExists()
         compose.onNodeWithText("50 min").assertExists()
@@ -100,7 +108,7 @@ class ScreensTest {
     @Test
     @Config(qualifiers = SPLIT)
     fun `driving beside a GPS app`() {
-        show { DrivingScreen(state().now, now) }
+        show { DrivingScreen(state(), now) }
         compose.onAllNodes(hasClickAction()).assertCountEquals(0)
         picture("driving-split")
     }

@@ -35,12 +35,16 @@ import org.olliefms.cab.core.TripNow
 import org.olliefms.cab.core.appointment
 import org.olliefms.cab.core.arrivedAt
 import org.olliefms.cab.core.clock
+import org.olliefms.cab.core.details
 import org.olliefms.cab.core.etaAt
+import org.olliefms.cab.core.handling
 import org.olliefms.cab.core.kind
 import org.olliefms.cab.core.lateBy
 import org.olliefms.cab.core.moveEta
 import org.olliefms.cab.core.place
 import org.olliefms.cab.core.stamp
+import org.olliefms.cab.core.street
+import org.olliefms.cab.core.town
 import org.olliefms.sdk.models.TripStop
 
 /** What the screens can ask for. */
@@ -69,7 +73,7 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
                 when {
                     tab == null -> Unit
                     trip == null -> Words("No trip", if (narrow) 56 else 72)
-                    tab == Tab.TRIP -> TripPage(trip, now, doing)
+                    tab == Tab.TRIP -> TripPage(state, trip, now, doing)
                     else -> CallPage(trip, now) { status, reason, eta ->
                         doing.checkCall(trip, status, reason, eta)
                         picked = Tab.TRIP
@@ -103,12 +107,12 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
 }
 
 @Composable
-private fun TripPage(trip: TripNow, now: Instant, doing: Doing) {
+private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing) {
     val stop = trip.current ?: return
-    if (LocalNarrow.current) return StopPage(trip, stop, now, doing, Modifier.fillMaxSize())
+    if (LocalNarrow.current) return StopPage(trip, stop, state.milesTo(stop, now), now, doing, Modifier.fillMaxSize())
     val p = LocalPalette.current
     Row(Modifier.fillMaxSize(), Arrangement.spacedBy(32.dp)) {
-        StopPage(trip, stop, now, doing, Modifier.weight(3f).fillMaxHeight())
+        StopPage(trip, stop, state.milesTo(stop, now), now, doing, Modifier.weight(3f).fillMaxHeight())
         Column(Modifier.weight(2f)) {
             Words("Trip ${trip.trip.tripNumber}", 24, Modifier.padding(bottom = 6.dp), p.dim, FontWeight.Bold)
             // The stop before, this one and those after, as many as fit.
@@ -133,7 +137,7 @@ private fun TripPage(trip: TripNow, now: Instant, doing: Doing) {
 private const val SHOWN = 7
 
 @Composable
-private fun StopPage(trip: TripNow, stop: TripStop, now: Instant, doing: Doing, modifier: Modifier) {
+private fun StopPage(trip: TripNow, stop: TripStop, miles: String?, now: Instant, doing: Doing, modifier: Modifier) {
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
     val arrived = stop.arrivedAt()
@@ -149,20 +153,25 @@ private fun StopPage(trip: TripNow, stop: TripStop, now: Instant, doing: Doing, 
     Column(modifier, Arrangement.spacedBy(16.dp)) {
         Rest(16.dp) {
             Column {
-                Words(stop.kind, 24, color = p.dim, weight = FontWeight.Bold)
+                Words(stop.handling, 24, color = p.dim, weight = FontWeight.Bold)
                 Words(stop.name, if (narrow) 40 else 50, lines = 2)
-                Words(stop.place, 26, weight = FontWeight.SemiBold)
+                if (stop.street.isNotBlank()) Words(stop.street, 26, weight = FontWeight.SemiBold, lines = 2)
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp)) {
+                    Words(stop.town, 26, Modifier.weight(1f), weight = FontWeight.SemiBold)
+                    if (arrived == null && miles != null) Words(miles, 26)
+                }
             }
             val eta = stop.etaAt()
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 val each = Modifier.weight(1f)
-                stop.appointment(now)?.let { Fact("Appointment", it, 36, each, lines = 3) }
+                val due = stop.appointment(now) ?: if (stop.unscheduled) "Not set" else null
+                if (due != null) Fact(if (stop.appointmentKind == "fcfs") "FCFS" else "Appointment", due, 36, each, lines = 3)
                 when {
                     arrived != null -> Fact("Arrived", clock(arrived, stop.timezone, now), 36, each, lines = 2)
                     eta != null -> Fact("ETA", clock(eta, stop.timezone, now), 36, each, if ((stop.lateBy(eta) ?: 0) > 0) p.warn else p.good, lines = 2)
                 }
             }
-            val notes = listOfNotNull(stop.load?.loadNumber?.let { "Load $it" }, stop.notes, stop.load?.specialInstructions).filter { it.isNotBlank() }
+            val notes = stop.details()
             if (notes.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.card).padding(18.dp, 14.dp)) {
                     Words(notes.joinToString("\n"), 24, weight = FontWeight.SemiBold, lines = Int.MAX_VALUE)

@@ -24,6 +24,7 @@ class CabTest {
     private var retired = false
     private var tripsDown = false
     private var refusing = false
+    private var route: String? = null
     private var self = """{"id":"p","kind":"device","truck":{"id":"tr","unitNumber":"1208"},
         "roster":[{"driverProfileId":"d","name":"Dale Harris"}],"tablet":{"hours":false,"locationOffCharger":"paused"}}"""
     private val server = MockWebServer().apply {
@@ -40,6 +41,7 @@ class CabTest {
                     path == "/v1/trips" -> json("""{"items":${OllieJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(Trip.serializer()), trips)},"nextCursor":null}""")
                     refusing && path.startsWith("/v1/trips/t/stops/") -> MockResponse().setResponseCode(409)
                         .setHeader("Content-Type", "application/problem+json").setBody("""{"type":"https://olliefms.org/problems/stop-order","title":"Stops out of order","status":409}""")
+                    path == "/v1/trips/t/route" -> route?.let(::json) ?: MockResponse().setResponseCode(500)
                     path.startsWith("/v1/trips/t/stops/") -> json(OllieJson.encodeToString(Trip.serializer(), trips[0]))
                     else -> MockResponse().setResponseCode(404)
                 }
@@ -116,6 +118,21 @@ class CabTest {
         trips = listOf(trip("t", "in_transit", stop("a", 1), stop("b", 2).copy(actualArrival = time.toString())))
         again.sync()
         assertNull(again.state.value.refused)
+    }
+
+    @Test
+    fun `miles to the next stop, while they are fresh`() = runBlocking {
+        val cab = cab()
+        cab.sync(miles = true)
+        assertTrue(cab.state.value.online && cab.state.value.miles == null)
+        fun leg(stop: String, progress: String) = """{"fromStopId":null,"stopId":"$stop","loaded":true,"kind":"road","progress":"$progress","miles":null,"hazmat":"none","issue":null,"driven":null,"ahead":null}"""
+        route = """{"provider":"valhalla","status":"ready","attribution":null,"legs":[${leg("a", "current")},${leg("b", "ahead")}],
+            "truck":{"recordedAt":"$time","onRoute":true,"milesFromRoute":0,"milesToNextStop":161.6}}"""
+        cab.sync(miles = true)
+        val s = cab.state.value
+        assertEquals("162 mi", s.milesTo(s.now!!.stops[0], time.plusSeconds(500)))
+        assertNull(s.milesTo(s.now!!.stops[1], time))
+        assertNull(s.milesTo(s.now!!.stops[0], time.plusSeconds(601)))
     }
 
     @Test
