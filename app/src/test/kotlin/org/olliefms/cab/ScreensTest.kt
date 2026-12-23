@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -16,6 +17,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import java.io.File
 import java.time.Duration
 import java.time.Instant
 import org.junit.Assert.assertEquals
@@ -28,6 +33,7 @@ import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.CallStatus
 import org.olliefms.cab.core.HoursLeft
 import org.olliefms.cab.core.Miles
+import org.olliefms.cab.core.PaperPage
 import org.olliefms.cab.core.TabletChoices
 import org.olliefms.cab.core.TabletSelf
 import org.olliefms.cab.core.Trailer
@@ -43,6 +49,12 @@ import org.olliefms.cab.ui.StoppedScreen
 import org.olliefms.sdk.models.AvailableTrailer
 import org.olliefms.sdk.models.FacilityTip
 import org.olliefms.sdk.models.FacilityTipPlace
+import org.olliefms.sdk.models.PermitBook
+import org.olliefms.sdk.models.PermitBookItemsItem
+import org.olliefms.sdk.models.PermitBookItemsItemDocumentsItem
+import org.olliefms.sdk.models.PermitBookItemsItemHolder
+import org.olliefms.sdk.models.PermitBookMissingItem
+import org.olliefms.sdk.models.PermitBookMissingItemHolder
 import org.olliefms.sdk.models.Trip
 import org.olliefms.sdk.models.TripStop
 import org.olliefms.sdk.models.TripStopFacility
@@ -68,10 +80,12 @@ class ScreensTest {
     private val now = Instant.parse("2026-12-23T20:41:00Z")
     private val did = mutableListOf<Any?>()
     private var offline = false
+    private val kept = mutableMapOf<String, File>()
     private val doing = object : Doing {
         override fun act(action: Action, said: String) { did += action }
         override fun checkCall(now: TripNow, status: CallStatus, reason: String?, eta: Instant?) { did.add(listOf(status, reason, eta)) }
         override fun navigate(stop: TripStop) { did += stop.id }
+        override fun paper(page: PaperPage) = kept[page.documentId]
         override fun map(geo: String) { did += geo }
         override fun now(): Instant = this@ScreensTest.now
         override suspend fun findTrailers(unit: String) = if (offline) null else listOf(
@@ -257,6 +271,52 @@ class ScreensTest {
         press("Hook 88")
         assertEquals("88", (did.single() as Action.Hook).trailer.unit)
     }
+
+    private fun paper(id: String, label: String, number: String?, states: List<String>, holder: String, expires: String?, vararg documents: String) = PermitBookItemsItem(
+        id = id, kind = "permit", type = "other", label = label, number = number, issuer = null, jurisdictions = states,
+        holder = PermitBookItemsItemHolder("truck", "tr", holder), tripId = null, validFrom = null, expiresOn = expires, status = "active",
+        documents = documents.map { PermitBookItemsItemDocumentsItem(it, "permit", 1) },
+    )
+
+    private fun permits(name: String) {
+        val picture = File.createTempFile("scan", null)
+        Bitmap.createBitmap(850, 1100, Bitmap.Config.ARGB_8888).run {
+            eraseColor(android.graphics.Color.WHITE)
+            Canvas(this).drawText("CAB CARD", 200f, 200f, Paint().apply { textSize = 90f })
+            picture.outputStream().use { compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        kept["scan"] = picture
+        kept["odd"] = File.createTempFile("odd", null).apply { writeText("not a picture") }
+        val book = PermitBook(
+            null, emptyList(), emptyList(),
+            listOf(
+                paper("a", "Cab card", "IRP 5520", listOf("TN"), "Truck 1208", "2027-06-30", "scan", "odd", "lost"),
+                paper("b", "Oversize permit", "88213", listOf("TX", "OK"), "Truck 1208", "2026-12-29"),
+            ),
+            listOf(PermitBookMissingItem("filing", "ifta", "IFTA licence", PermitBookMissingItemHolder("company", null, "Halden Trucking"))),
+        )
+        show { StoppedScreen(state().copy(book = book, papersMissing = 1), now, doing) }
+        press("Permits")
+        compose.onNodeWithText("Not on file: IFTA licence, Halden Trucking").assertExists()
+        compose.onNodeWithText("Expires Dec 29, 2026").assertExists()
+        picture(name)
+        press("Cab card")
+        compose.onNodeWithText("Loading 1 page").assertExists()
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Page 1").fetchSemanticsNodes().isNotEmpty() }
+        picture("$name-open")
+        press("Larger")
+        press("Smaller")
+        press("Back")
+        compose.onNodeWithText("Oversize permit").performScrollTo().performClick()
+        compose.onNodeWithText("No copy on file", substring = true).assertExists()
+    }
+
+    @Test
+    fun `the permit book`() = permits("permits")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `the permit book beside a GPS app`() = permits("permits-split")
 
     private fun hours(name: String) {
         show { StoppedScreen(state().copy(hours = crew), now, doing) }

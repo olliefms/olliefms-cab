@@ -61,6 +61,13 @@ class CabTest {
                         tipReads++
                         if (tipsDown) MockResponse().setResponseCode(500) else json("""{"tripId":"t","items":[]}""")
                     }
+                    path == "/v1/me/permit-book" -> json("""{"truck":null,"trailers":[],"drivers":[],"missing":[],"items":[${papers.joinToString { """{"id":"i$it","kind":"permit",
+                        "type":"oversize","label":"Oversize","number":"88","issuer":null,"jurisdictions":["TX","OK"],"holder":{"kind":"truck","id":"tr","label":"Truck 1208"},
+                        "tripId":null,"validFrom":null,"expiresOn":"2026-12-30","status":"active","documents":[{"id":"$it","type":"permit","pages":2}]}""" }}]}""")
+                    path.startsWith("/v1/me/permit-book/documents/") -> {
+                        pagesRead += path.substringAfter("documents/")
+                        if (path.endsWith("gone/pages/2")) MockResponse().setResponseCode(404) else MockResponse().setBody("page $path")
+                    }
                     path == "/v1/hos/available" && hoursSlow -> json("{}").setHeadersDelay(3, java.util.concurrent.TimeUnit.SECONDS)
                     path == "/v1/hos/available" && hoursLost -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
                     path == "/v1/hos/available" -> json("""{"items":[{"driver":{"id":"d","name":"Dale Harris"},"now":{"driveMinutes":247,"windowMinutes":390,
@@ -88,6 +95,8 @@ class CabTest {
     private var tipsDown = false
     private var tipReads = 0
     private var hoursSlow = false
+    private var papers = listOf<String>()
+    private val pagesRead = java.util.concurrent.CopyOnWriteArrayList<String>()
     private fun equipment() = """{"truck":null,"trailers":[${office.joinToString { """{"id":"id$it","unitNumber":"$it","plate":null,"plateState":null,
         "vin":null,"inspectionDueOn":null,"registrationExpiresOn":null,"outOfService":false,"outOfServiceReason":null,"type":"dry_van"}""" }}]}"""
     private val hooks = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -265,6 +274,41 @@ class CabTest {
         val syncing = launch(Dispatchers.IO) { cab.sync() }
         withTimeout(2_000) { cab.state.first { it.now != null } }
         syncing.cancel()
+    }
+
+    @Test
+    fun `keeps the permit book's pages for no signal, and forgets papers taken out of it`() = runBlocking {
+        papers = listOf("doc", "gone")
+        val cab = cab()
+        cab.sync()
+        assertEquals(4, cab.state.value.papersMissing)
+        cab.fetchPapers()
+        cab.fetchPapers()
+        // One refused is not asked for over and over.
+        assertEquals(listOf("doc/pages/1", "doc/pages/2", "gone/pages/1", "gone/pages/2"), pagesRead.toList())
+        assertEquals(0, cab.state.value.papersMissing)
+
+        down = true
+        val again = cab()
+        again.load()
+        again.sync()
+        val item = again.state.value.book!!.items.first()
+        assertEquals("page /v1/me/permit-book/documents/doc/pages/2", again.paper(item.pages()[1])!!.readText())
+        assertEquals("No. 88, TX OK, Truck 1208", item.about())
+        assertEquals("Expires Dec 30, 2026" to true, item.expiry(time, java.time.ZoneId.of("America/Chicago")))
+        assertEquals("Expired Dec 30, 2026" to true, item.expiry(Instant.parse("2026-12-31T06:00:00Z"), java.time.ZoneId.of("America/Chicago")))
+
+        down = false
+        papers = listOf("gone")
+        time = time.plusSeconds(900)
+        again.sync()
+        assertNull(again.paper(PaperPage("doc", 1)))
+        assertEquals("page /v1/me/permit-book/documents/gone/pages/1", again.paper(PaperPage("gone", 1))!!.readText())
+
+        self = """{"id":"p","kind":"device","tablet":{"permitBook":false}}"""
+        again.sync()
+        assertNull(again.state.value.book)
+        assertNull(again.paper(PaperPage("gone", 1)))
     }
 
     @Test

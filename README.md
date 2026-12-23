@@ -4,8 +4,9 @@ The truck's own Android tablet app, for
 [olliefms-server](https://github.com/olliefms/olliefms-server). The fleet pairs
 a tablet to a truck; no driver signs in. It sends the truck's location, shows
 the trip, and lets each company choose what else it does: check calls, hooking
-and dropping trailers, and each driver's hours left. The hours are for planning
-only: it is not an electronic logbook.
+and dropping trailers, each driver's hours left, and the permit book, kept on
+the tablet for an inspection without signal. The hours are for planning only:
+it is not an electronic logbook.
 
 The drivers' phone app and the [office app](https://github.com/olliefms/olliefms-app)
 are separate.

@@ -9,6 +9,8 @@ import java.time.Instant
 import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,6 +33,7 @@ import org.olliefms.sdk.RetryPolicy
 import org.olliefms.sdk.auth.DeviceCredential
 import org.olliefms.sdk.auth.TokenProvider
 import org.olliefms.sdk.models.AvailableTrailer
+import org.olliefms.sdk.models.PermitBook
 import org.olliefms.sdk.models.Trip
 import org.olliefms.sdk.models.TripStop
 import org.olliefms.sdk.models.TripTipsItemsItem
@@ -59,6 +62,10 @@ data class CabState(
     /** For each seated driver. */
     val hours: List<HoursLeft> = emptyList(),
     val tips: List<TripTipsItemsItem> = emptyList(),
+    /** The papers to carry; null until read. */
+    val book: PermitBook? = null,
+    /** Pages of them not kept on the tablet yet. */
+    val papersMissing: Int = 0,
 ) {
     val now: TripNow? get() = TripNow.of(trips)
 
@@ -100,6 +107,11 @@ class Cab(
     // The trip and places the tips were last read for, and when.
     private var tipsOf: Pair<String, List<String>>? = null
     private var tipsAt = Instant.EPOCH
+    // What the permit book was last read for, and when.
+    private var bookOf: List<Any?>? = null
+    private var bookAt = Instant.EPOCH
+    private val papers = Papers(File(directory, "papers"))
+    private val fetch = Channel<Unit>(Channel.CONFLATED)
     private val mutable = MutableStateFlow(CabState())
     val state: StateFlow<CabState> = mutable.asStateFlow()
 
@@ -121,6 +133,7 @@ class Cab(
         val trailers: List<Trailer> = emptyList(),
         val hours: List<HoursLeft> = emptyList(),
         val tips: List<TripTipsItemsItem> = emptyList(),
+        val book: PermitBook? = null,
     )
 
     private fun Known.with(action: Action): Known = when (action) {
@@ -160,7 +173,9 @@ class Cab(
     }
 
     /** Sends and reads, until cancelled. [onScreen] says whether anybody can see the app. */
-    suspend fun run(onScreen: () -> Boolean) {
+    suspend fun run(onScreen: () -> Boolean): Unit = coroutineScope {
+        // Beside the rest: a scanned page over a weak signal must not hold up an arrival.
+        launch { for (x in fetch) fetchPapers() }
         while (true) {
             sync(onScreen())
             val state = mutable.value
@@ -206,6 +221,7 @@ class Cab(
                     known.trailers.takeIf { choices.trailers }.orEmpty(),
                     known.hours.takeIf { choices.hours }.orEmpty(),
                     known.tips.takeIf { choices.trip }.orEmpty(),
+                    known.book.takeIf { choices.permitBook },
                 ),
             )
             // Refused because the server's own geofence had it already: nothing for the driver to do.
@@ -215,6 +231,7 @@ class Cab(
             if (choices.trailers) save(known.copy(trailers = part(known.trailers) { client.me.equipment(ONCE).trailers.map(Trailer::of) }))
             if (choices.hours) save(known.copy(hours = part(known.hours) { client.hos.available(options = ONCE).items.map { it.left(now()) } }))
             if (choices.trip) readTips(TripNow.of(trips)) else tipsOf = null
+            readBook(choices.permitBook, trips)
             failures = if (stopped == null) 0 else failures + 1
             mutable.update { it.copy(online = stopped == null || stopped is OllieApiException, removed = false) }
         } catch (e: OllieAuthException) {
@@ -240,6 +257,42 @@ class Cab(
         tipsOf = asked
         tipsAt = now()
     }
+
+    // Read again for another trip, trailer or driver, and now and then for a paper the office added.
+    private suspend fun readBook(on: Boolean, trips: List<Trip>) {
+        if (!on) {
+            if (bookOf != null || known.book != null) papers.only(null)
+            bookOf = null
+            return
+        }
+        val asked = listOf(trips.map { it.id }, known.trailers.map { it.ref }, known.self.roster.map { it.driverProfileId })
+        if (asked != bookOf || Duration.between(bookAt, now()).abs() >= BOOK_LAST) {
+            part(null) { client.me.permitBook(ONCE) }?.let {
+                papers.only(it)
+                save(known.copy(book = it))
+                bookOf = asked
+                bookAt = now()
+            }
+        }
+        if (known.book?.let(papers::missing).orEmpty().isNotEmpty()) fetch.trySend(Unit)
+    }
+
+    /** Keeps the pages of the permit book that this tablet does not have yet. */
+    suspend fun fetchPapers() {
+        for (page in known.book?.let(papers::missing).orEmpty()) {
+            try {
+                papers.fetch(page) { client.me.permitBookPage(page.documentId, page.page, RequestOptions(retry = RetryPolicy.NONE)) }
+            } catch (_: OllieException) {
+                return
+            } catch (_: IOException) {
+                return
+            }
+            show()
+        }
+    }
+
+    /** A kept page of the permit book; null when it is not on the tablet. */
+    fun paper(page: PaperPage): File? = papers.file(page)
 
     // One the server cannot give leaves the rest as good as they are.
     private suspend fun <T> part(old: T, read: suspend () -> T): T = try {
@@ -287,6 +340,8 @@ class Cab(
                 trailers = waiting.fold(known.trailers) { on, queued -> on.with(queued.action) },
                 hours = known.hours.crew(known.self, waiting),
                 tips = known.tips,
+                book = known.book,
+                papersMissing = known.book?.let(papers::missing).orEmpty().size,
             )
         }
     }
@@ -307,6 +362,7 @@ class Cab(
 }
 
 private val TIPS_LAST: Duration = Duration.ofMinutes(5)
+private val BOOK_LAST: Duration = Duration.ofMinutes(15)
 
 private val ONCE = RequestOptions(retry = RetryPolicy.NONE, timeoutMillis = 10_000)
 

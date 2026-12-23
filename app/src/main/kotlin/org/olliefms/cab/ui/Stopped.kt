@@ -29,11 +29,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.io.File
 import java.time.Instant
 import org.olliefms.cab.core.Action
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.CallStatus
 import org.olliefms.cab.core.TabletChoices
+import org.olliefms.cab.core.PaperPage
 import org.olliefms.cab.core.Tip
 import org.olliefms.cab.core.TripNow
 import org.olliefms.cab.core.appointment
@@ -59,6 +61,9 @@ interface Doing {
     fun checkCall(now: TripNow, status: CallStatus, reason: String?, eta: Instant?)
     fun navigate(stop: TripStop)
 
+    /** A page of the permit book kept on the tablet, or null. */
+    fun paper(page: PaperPage): File?
+
     /** Opens a `geo:` link. */
     fun map(geo: String)
     fun now(): Instant
@@ -68,13 +73,14 @@ interface Doing {
 }
 
 private enum class Tab(val label: String, val short: String = label) {
-    TRIP("Trip"), CALL("Check call", "Call"), TRAILER("Trailer"), HOURS("Hours");
+    TRIP("Trip"), CALL("Check call", "Call"), TRAILER("Trailer"), HOURS("Hours"), PERMITS("Permits");
 
     fun on(choices: TabletChoices) = when (this) {
         TRIP -> choices.trip
         CALL -> choices.checkCalls
         TRAILER -> choices.trailers
         HOURS -> choices.hours
+        PERMITS -> choices.permitBook
     }
 }
 
@@ -93,6 +99,7 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
                     tab == null -> Unit
                     tab == Tab.TRAILER -> TrailerPage(state, doing)
                     tab == Tab.HOURS -> HoursPage(state, now, doing)
+                    tab == Tab.PERMITS -> PapersPage(state, now, doing)
                     trip == null -> Words("No trip", if (narrow) 56 else 72)
                     tab == Tab.TRIP -> TripPage(state, trip, now, doing)
                     else -> CallPage(trip, now) { status, reason, eta ->
@@ -103,7 +110,7 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
             }
             notice()
             if (narrow && tabs.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(if (tabs.size > 2) 8.dp else 12.dp)) {
-                tabs.forEach { Press(if (tabs.size > 2) it.short else it.label, { picked = it }, Modifier.weight(1f), size = if (tabs.size > 2) 21 else 26, chosen = it == tab) }
+                tabs.forEach { Press(if (tabs.size > 2) it.short else it.label, { picked = it }, Modifier.weight(1f), size = if (tabs.size > 4) 17 else if (tabs.size > 2) 21 else 26, chosen = it == tab) }
             }
         }
     }

@@ -58,6 +58,7 @@ import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.CallStatus
 import org.olliefms.cab.core.Daylight
 import org.olliefms.cab.core.PairingLink
+import org.olliefms.cab.core.PaperPage
 import org.olliefms.cab.core.TripNow
 import org.olliefms.cab.core.checkCall
 import org.olliefms.cab.core.clock
@@ -286,6 +287,8 @@ class MainActivity : ComponentActivity() {
                 override fun now(): Instant = app.now()
 
                 override suspend fun findTrailers(unit: String) = cab.findTrailers(unit)
+
+                override fun paper(page: PaperPage) = cab.paper(page)
 
                 override fun navigate(stop: TripStop) = map(stop.geo())
 
