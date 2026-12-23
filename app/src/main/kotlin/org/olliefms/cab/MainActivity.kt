@@ -5,10 +5,7 @@ import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -55,7 +52,6 @@ import org.olliefms.cab.core.Action
 import org.olliefms.cab.core.Cab
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.CallStatus
-import org.olliefms.cab.core.Daylight
 import org.olliefms.cab.core.PairingLink
 import org.olliefms.cab.core.PaperPage
 import org.olliefms.cab.core.TripNow
@@ -85,7 +81,6 @@ class MainActivity : ComponentActivity() {
     private val needs = mutableStateOf<List<Need>>(emptyList())
     private val later = mutableStateOf<Set<Need>>(emptySet())
     private val camera = mutableStateOf(false)
-    private val light = mutableStateOf<Boolean?>(null)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val company by lazy {
@@ -102,15 +97,6 @@ class MainActivity : ComponentActivity() {
         look()
     }
 
-    private val eye = object : SensorEventListener {
-        private val daylight = Daylight()
-        override fun onSensorChanged(event: SensorEvent) {
-            light.value = daylight.lux(event.values[0], event.timestamp / 1_000_000)
-        }
-
-        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -122,7 +108,7 @@ class MainActivity : ComponentActivity() {
         val known = (app.cab.value as? Pairing.Done)?.cab?.state?.value?.self?.brand?.mainColor
         setContent {
             val main by company.collectAsStateWithLifecycle(known)
-            CabTheme(day = light.value ?: !isSystemInDarkTheme(), main) {
+            CabTheme(day = !isSystemInDarkTheme(), main) {
                 Root()
             }
         }
@@ -131,13 +117,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         look()
-        val sensors = getSystemService(SensorManager::class.java)
-        sensors.getDefaultSensor(Sensor.TYPE_LIGHT)?.let { sensors.registerListener(eye, it, SensorManager.SENSOR_DELAY_NORMAL) }
     }
 
-    override fun onPause() {
-        getSystemService(SensorManager::class.java).unregisterListener(eye)
-        super.onPause()
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // The tablet's own clock and battery, over the app's colours, turn light or dark with them.
+        enableEdgeToEdge()
     }
 
     private fun has(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
