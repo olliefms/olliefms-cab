@@ -201,7 +201,7 @@ private fun StopPage(state: CabState, trip: TripNow, stop: TripStop, now: Instan
     val arrived = stop.arrivedAt()
     val left = stop.leftAt()
     val eta = state.eta(stop, now, driving = false)
-    val miles = state.milesTo(stop, now)
+    val miles = state.milesLeft(stop, now)?.takeIf { arrived == null }
     val tips = state.tipsAt(stop, now)
     // One button takes the other's place: the second tap of two must not press it.
     val once = rememberOnce()
@@ -217,20 +217,25 @@ private fun StopPage(state: CabState, trip: TripNow, stop: TripStop, now: Instan
                     }
                     Words(stop.name, if (narrow) 40 else 50, lines = 2)
                     if (stop.street.isNotBlank()) Words(stop.street, 26, weight = FontWeight.SemiBold, lines = 2)
-                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp)) {
-                        Words(stop.town, 26, Modifier.weight(1f), weight = FontWeight.SemiBold)
-                        if (arrived == null && miles != null) Words(miles, 26)
-                    }
+                    Words(stop.town, 26, weight = FontWeight.SemiBold)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    val each = Modifier.weight(1f)
+                val appointment: @Composable (Modifier) -> Unit = { each ->
                     val due = stop.appointment(now) ?: if (stop.unscheduled) "Not set" else null
                     if (due != null) Fact(if (stop.appointmentKind == "fcfs") "FCFS" else "Appointment", due, 36, each, lines = 3)
+                }
+                // A narrow pane has no room for three side by side.
+                val apart = narrow && miles != null && eta != null
+                if (apart) appointment(Modifier)
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    val each = Modifier.weight(1f)
+                    if (!apart) appointment(each)
                     when {
                         left != null -> Fact("Left", clock(left, stop.timezone, now), 36, each, lines = 2)
                         arrived != null -> Fact("Arrived", clock(arrived, stop.timezone, now), 36, each, lines = 2)
                         eta != null -> Fact("ETA", clock(eta, stop.timezone, now), 36, each, if ((stop.lateBy(eta) ?: 0) > 0) p.warn else p.good, lines = 2)
                     }
+                    // As wide as it needs, which leaves a day and time on one line.
+                    if (miles != null) Fact("Miles left", miles, 36)
                 }
                 tips.filter { it.hazard }.takeIf { it.isNotEmpty() }?.let { Tips(it, doing, Modifier.border(3.dp, p.warn, RoundedCornerShape(14.dp))) }
                 val notes = stop.details()

@@ -721,6 +721,44 @@ class ScreensTest {
         picture("about-split")
     }
 
+    // Days ahead, by a window, and far away: the longest these three get.
+    private fun far(window: Boolean = true, eta: Boolean = true, miles: Boolean = true) = state().let { s ->
+        val trip = s.trips.single()
+        s.copy(
+            trips = listOf(trip.copy(stops = trip.stops!!.map {
+                if (it.id != "2") it else it.copy(
+                    appointmentStart = "2026-12-24T09:00:00-06:00", appointmentEnd = if (window) "2026-12-24T11:00:00-06:00" else null, eta = if (eta) "2026-12-26T06:01:00-06:00" else null,
+                )
+            })),
+            miles = if (miles) Miles("2", 1761.0, now) else null,
+        )
+    }
+
+    private fun far(name: String) {
+        val shown = mutableStateOf(far(window = false))
+        show { StoppedScreen(shown.value, now, doing) }
+        compose.onNodeWithText("1,761").assertExists()
+        picture("far-$name")
+        shown.value = far()
+        picture("far-$name-window")
+        shown.value = far(eta = false)
+        picture("far-$name-no-eta")
+        shown.value = far(miles = false)
+        compose.onAllNodesWithText("Miles left").assertCountEquals(0)
+        picture("far-$name-no-miles")
+    }
+
+    @Test
+    fun `far from the next stop`() = far("full")
+
+    @Test
+    @Config(qualifiers = SMALL)
+    fun `far from the next stop on a small tablet`() = far("small")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `far from the next stop beside a GPS app`() = far("split")
+
     @Test
     fun `a managed tablet knows its server`() {
         show { PairScreen(false, null, null, null, "fms.example.com") { did += it } }
