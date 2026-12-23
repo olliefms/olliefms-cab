@@ -265,7 +265,7 @@ class ScreensTest {
         repeat(3) { compose.onAllNodesWithText("Set")[0].performScrollTo().performClick() }
         // Still no duty status.
         compose.onNodeWithText("Save").assertIsNotEnabled()
-        press("Off duty")
+        compose.onNodeWithText("Off duty").performScrollTo().performClick()
         ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
         press("Save")
         assertEquals(listOf("e", "off_duty", 660L, 840L), (did.last() as Action.Hours).hours.run { listOf(driverId, status, driveMinutes, windowMinutes) })
