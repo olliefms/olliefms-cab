@@ -102,7 +102,7 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
                     tab == Tab.PERMITS -> PapersPage(state, now, doing)
                     trip == null -> Words("No trip", if (narrow) 56 else 72)
                     tab == Tab.TRIP -> TripPage(state, trip, now, doing)
-                    else -> CallPage(trip, now) { status, reason, eta ->
+                    else -> CallPage(trip, trip.ahead?.let { state.arrives(it, now) }, now) { status, reason, eta ->
                         doing.checkCall(trip, status, reason, eta)
                         picked = Tab.TRIP
                     }
@@ -137,10 +137,10 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
 @Composable
 private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing) {
     val stop = trip.current ?: return
-    if (LocalNarrow.current) return StopPage(trip, stop, state.milesTo(stop, now), state.tipsAt(stop, now), now, doing, Modifier.fillMaxSize())
+    if (LocalNarrow.current) return StopPage(trip, stop, state.arrives(stop, now), state.milesTo(stop, now), state.tipsAt(stop, now), now, doing, Modifier.fillMaxSize())
     val p = LocalPalette.current
     Row(Modifier.fillMaxSize(), Arrangement.spacedBy(32.dp)) {
-        StopPage(trip, stop, state.milesTo(stop, now), state.tipsAt(stop, now), now, doing, Modifier.weight(3f).fillMaxHeight())
+        StopPage(trip, stop, state.arrives(stop, now), state.milesTo(stop, now), state.tipsAt(stop, now), now, doing, Modifier.weight(3f).fillMaxHeight())
         Column(Modifier.weight(2f)) {
             Words("Trip ${trip.trip.tripNumber}", 24, Modifier.padding(bottom = 6.dp), p.dim, FontWeight.Bold)
             // The stop before, this one and those after, as many as fit.
@@ -166,7 +166,7 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
 private const val SHOWN = 4
 
 @Composable
-private fun StopPage(trip: TripNow, stop: TripStop, miles: String?, tips: List<Tip>, now: Instant, doing: Doing, modifier: Modifier) {
+private fun StopPage(trip: TripNow, stop: TripStop, arrives: Instant?, miles: String?, tips: List<Tip>, now: Instant, doing: Doing, modifier: Modifier) {
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
     val arrived = stop.arrivedAt()
@@ -185,7 +185,8 @@ private fun StopPage(trip: TripNow, stop: TripStop, miles: String?, tips: List<T
                         if (arrived == null && miles != null) Words(miles, 26)
                     }
                 }
-                val eta = stop.etaAt()
+                // Standing still, what was said to the office comes first.
+                val eta = stop.etaAt() ?: arrives
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     val each = Modifier.weight(1f)
                     val due = stop.appointment(now) ?: if (stop.unscheduled) "Not set" else null
@@ -262,7 +263,7 @@ private val REASONS = listOf(
 private val STEPS = listOf("−1 h" to -60L, "−15 min" to -15L, "+15 min" to 15L, "+1 h" to 60L)
 
 @Composable
-private fun CallPage(trip: TripNow, now: Instant, send: (CallStatus, String?, Instant?) -> Unit) {
+private fun CallPage(trip: TripNow, arrives: Instant?, now: Instant, send: (CallStatus, String?, Instant?) -> Unit) {
     val p = LocalPalette.current
     val narrow = LocalNarrow.current
     var status by rememberSaveable { mutableStateOf(CallStatus.ON_SCHEDULE) }
@@ -280,14 +281,14 @@ private fun CallPage(trip: TripNow, now: Instant, send: (CallStatus, String?, In
             }
             val ahead = trip.ahead
             if (ahead != null) {
-                val eta = moved?.let(Instant::ofEpochSecond) ?: ahead.etaAt()
+                val eta = moved?.let(Instant::ofEpochSecond) ?: ahead.etaAt() ?: arrives
                 val card = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.card).padding(if (narrow) 14.dp else 20.dp, 14.dp)
                 val told: @Composable () -> Unit = {
                     Column {
                         Words("ETA ${ahead.place.ifBlank { ahead.name }}", 22, color = p.dim, weight = FontWeight.Bold)
                         Words(eta?.let { clock(it, ahead.timezone, now) } ?: "Not set", 44)
                         val margin = margin(eta?.let(ahead::lateBy))
-                        if (margin != null) Words(if (margin.first == "On time") "On time" else "${margin.second} ${margin.first.lowercase()}", 22, color = margin.third, weight = FontWeight.Bold)
+                        if (margin != null) Words(margin.first, 22, color = margin.second, weight = FontWeight.Bold)
                     }
                 }
                 val steps: @Composable (Modifier) -> Unit = { each ->

@@ -35,6 +35,7 @@ import org.olliefms.cab.core.Action
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.CallStatus
 import org.olliefms.cab.core.HoursLeft
+import org.olliefms.cab.core.Estimate
 import org.olliefms.cab.core.Miles
 import org.olliefms.cab.core.PaperPage
 import org.olliefms.cab.core.TabletChoices
@@ -175,9 +176,26 @@ class ScreensTest {
         show { DrivingScreen(state(), now) }
         compose.onAllNodes(hasClickAction()).assertCountEquals(0)
         compose.onNodeWithText("2:40 PM").assertExists()
-        compose.onNodeWithText("50 min").assertExists()
+        compose.onNodeWithText("50 min early").assertExists()
+        compose.onNodeWithText("162 mi left").assertExists()
         picture("driving")
     }
+
+    private fun late(name: String) {
+        val at = Instant.parse("2026-12-23T21:50:00Z")
+        show { DrivingScreen(state().copy(estimate = Estimate("2", at, now)), now) }
+        compose.onNodeWithText("3:50 PM").assertExists()
+        compose.onNodeWithText("3:30 PM").assertExists()
+        compose.onNodeWithText("20 min late").assertExists()
+        picture(name)
+    }
+
+    @Test
+    fun `running late by where the truck is, whatever was said before`() = late("driving-late")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `running late beside a GPS app`() = late("driving-late-split")
 
     @Test
     @Config(qualifiers = SPLIT)

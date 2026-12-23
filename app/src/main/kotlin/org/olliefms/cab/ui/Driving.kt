@@ -25,13 +25,13 @@ import org.olliefms.cab.core.town
 
 /** "50 min early" and its colour; null without both an ETA and an appointment. */
 @Composable
-fun margin(lateBy: Long?): Triple<String, String, Color>? {
+fun margin(lateBy: Long?): Pair<String, Color>? {
     val p = LocalPalette.current
     return when {
         lateBy == null -> null
-        lateBy > 0 -> Triple("Late", span(lateBy), p.warn)
-        lateBy < 0 -> Triple("Early", span(lateBy), p.good)
-        else -> Triple("On time", span(0), p.good)
+        lateBy > 0 -> "${span(lateBy)} late" to p.warn
+        lateBy < 0 -> "${span(lateBy)} early" to p.good
+        else -> "On time" to p.good
     }
 }
 
@@ -61,24 +61,34 @@ fun DrivingScreen(state: CabState, now: Instant, parked: (() -> Unit)? = null) {
             Words(stop.name, if (narrow) 40 else 68, lines = if (parked == null && narrow) 2 else 1)
             if (stop.street.isNotBlank()) Words(stop.street, if (narrow) 30 else 48, weight = FontWeight.Bold, lines = if (parked == null) 2 else 1)
             if (stop.town.isNotBlank()) Words(stop.town, if (narrow) 30 else 48, weight = FontWeight.Bold)
-            if (narrow && miles != null) Words(miles, 48, Modifier.padding(top = 10.dp))
         }
-        val eta = stop.etaAt()?.let { clock(it, stop.timezone, now) }
-        val appointment = stop.appointment(now)
-        val margin = margin(stop.etaAt()?.let(stop::lateBy))
+        // From where the truck is, before what somebody said earlier.
+        val arrives = state.arrives(stop, now) ?: stop.etaAt()
+        val margin = margin(arrives?.let(stop::lateBy))
+        val full = parked == null
+        // Side by side, each with what it means under it.
+        val due: @Composable (Modifier) -> Unit = { modifier ->
+            stop.appointment(now)?.let {
+                val size = if (narrow) (if (full) 60 else 46) else if (it.length > 12) 60 else if (full) 110 else 92
+                Column(modifier) {
+                    Fact("Appointment", it, size, lines = 2)
+                    if (margin != null) Words(margin.first, if (narrow) 34 else 52, color = margin.second)
+                }
+            }
+        }
+        val eta: @Composable (Modifier) -> Unit = { modifier ->
+            if (arrives != null) Column(modifier) {
+                val size = if (narrow) (if (full) 76 else 56) else if (full) 110 else 92
+                Fact("ETA", clock(arrives, stop.timezone, now), size, color = if (margin?.second == p.warn) p.warn else p.ink, lines = 2)
+                if (miles != null) Words(miles, if (narrow) 34 else 52)
+            }
+        }
         if (narrow) {
-            if (eta != null) Fact("Arrive", eta, if (parked == null) 76 else 56, lines = 2)
-            if (margin != null) Fact(margin.first, margin.second, if (parked == null) 60 else 46, color = margin.third)
-            if (appointment != null) Fact("Appointment", appointment, if (eta == null) 64 else 46, lines = 2)
-        } else {
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
-                if (eta != null) Fact("Arrive", eta, if (parked == null) 170 else 96, Modifier.weight(1f, fill = false))
-                if (miles != null) Words(miles, if (eta == null) 110 else 72, Modifier.padding(bottom = 22.dp))
-            }
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                if (appointment != null) Fact("Appointment", appointment, if (eta == null) 110 else 72, Modifier.weight(1f, fill = false), lines = 2)
-                if (margin != null) Fact(margin.first, margin.second, 72, color = margin.third)
-            }
+            eta(Modifier)
+            due(Modifier)
+        } else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(48.dp)) {
+            due(Modifier.weight(1f))
+            eta(Modifier.weight(1f))
         }
         Parked(parked)
     }
