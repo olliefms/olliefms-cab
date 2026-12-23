@@ -185,10 +185,10 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
                 val at = trip.stops.indexOf(stop)
                 if (at < hidden.first || at >= trip.stops.size - hidden.second) list.animateScrollToItem((at - 1).coerceAtLeast(0))
             }
-            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), Arrangement.spacedBy(14.dp)) {
-                Words("Trip ${trip.trip.tripNumber}", 24, Modifier.weight(1f), p.dim, FontWeight.Bold)
-                if (hidden.first > 0) Words("${hidden.first} more above", 21, Modifier.padding(end = 16.dp), p.dim, FontWeight.Bold)
-            }
+            Words("Trip ${trip.trip.tripNumber}", 24, Modifier.padding(bottom = 6.dp), p.dim, FontWeight.Bold)
+            // Both lines keep their place at the ends of the list, so that nothing jumps under the finger.
+            val long = list.canScrollForward || list.canScrollBackward
+            if (long) Words(if (hidden.first > 0) "${hidden.first} more above" else "", 21, Modifier.padding(16.dp, 10.dp), p.dim, FontWeight.Bold)
             LazyColumn(Modifier.weight(1f, fill = false), list) { items(trip.stops, { it.id }) { s ->
                 val left = s.actualDeparture != null
                 val standing = trip.placeOf(s)
@@ -209,10 +209,7 @@ private fun TripPage(state: CabState, trip: TripNow, now: Instant, doing: Doing)
                     }
                 }
             } }
-            // It keeps its place at the end of the list, so that nothing jumps under the finger.
-            if (list.canScrollForward || list.canScrollBackward) {
-                Words(if (hidden.second > 0) "${hidden.second} more below" else "", 21, Modifier.padding(16.dp, 10.dp), p.dim, FontWeight.Bold)
-            }
+            if (long) Words(if (hidden.second > 0) "${hidden.second} more below" else "", 21, Modifier.padding(16.dp, 10.dp), p.dim, FontWeight.Bold)
         }
     }
 }
