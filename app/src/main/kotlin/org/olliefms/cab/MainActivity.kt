@@ -18,15 +18,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,7 +31,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -48,9 +43,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import java.io.IOException
 import java.time.Instant
-import java.time.ZoneId
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.olliefms.cab.core.Action
 import org.olliefms.cab.core.Cab
@@ -61,14 +60,13 @@ import org.olliefms.cab.core.PairingLink
 import org.olliefms.cab.core.PaperPage
 import org.olliefms.cab.core.TripNow
 import org.olliefms.cab.core.checkCall
-import org.olliefms.cab.core.clock
 import org.olliefms.cab.core.geo
 import org.olliefms.cab.core.told
+import org.olliefms.cab.ui.Bar
 import org.olliefms.cab.ui.CabTheme
 import org.olliefms.cab.ui.Doing
 import org.olliefms.cab.ui.DrivingScreen
 import org.olliefms.cab.ui.LocalNarrow
-import org.olliefms.cab.ui.LocalPalette
 import org.olliefms.cab.ui.Need
 import org.olliefms.cab.ui.Notice
 import org.olliefms.cab.ui.PairScreen
@@ -77,6 +75,7 @@ import org.olliefms.cab.ui.Scanner
 import org.olliefms.cab.ui.SetupScreen
 import org.olliefms.cab.ui.StoppedScreen
 import org.olliefms.cab.ui.Words
+import org.olliefms.cab.ui.standing
 import org.olliefms.sdk.OllieApiException
 import org.olliefms.sdk.OllieException
 import org.olliefms.sdk.models.TripStop
@@ -87,6 +86,11 @@ class MainActivity : ComponentActivity() {
     private val later = mutableStateOf<Set<Need>>(emptySet())
     private val camera = mutableStateOf(false)
     private val light = mutableStateOf<Boolean?>(null)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val company by lazy {
+        app.cab.flatMapLatest { (it as? Pairing.Done)?.cab?.state ?: flowOf(null) }.map { it?.self?.brand?.mainColor }.distinctUntilChanged()
+    }
 
     private val asking = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { look() }
 
@@ -106,8 +110,11 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { app.cab.collect { if (it is Pairing.Done) CabService.start(this@MainActivity) } }
         }
+        // Known already when the tablet is turned: no flash of another colour.
+        val known = (app.cab.value as? Pairing.Done)?.cab?.state?.value?.self?.brand?.mainColor
         setContent {
-            CabTheme(day = light.value ?: !isSystemInDarkTheme()) {
+            val main by company.collectAsStateWithLifecycle(known)
+            CabTheme(day = light.value ?: !isSystemInDarkTheme(), main) {
                 Root()
             }
         }
@@ -316,30 +323,5 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    /** What to say about location and signal, the worst first. */
-    @Composable
-    private fun standing(state: CabState, truck: Truck) = LocalPalette.current.let { p ->
-        when {
-            !truck.on -> "Location off" to p.warn
-            !truck.located -> "No GPS" to p.warn
-            truck.paused -> "Location paused" to p.warn
-            !state.online -> (if (state.waiting > 0) "No signal, ${state.waiting} to send" else "No signal") to p.warn
-            else -> "Location on" to p.good
-        }
-    }
-
-    @Composable
-    private fun Bar(state: CabState, truck: Truck, now: Instant) {
-        val p = LocalPalette.current
-        Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 28.dp), Arrangement.spacedBy(28.dp), Alignment.CenterVertically) {
-            state.self.truck?.unitNumber?.let { Words("Truck $it", 22) }
-            Words(state.self.roster.mapNotNull { it.name }.joinToString(", "), 22, Modifier.weight(1f), weight = FontWeight.SemiBold)
-            val (text, color) = standing(state, truck)
-            Words(text, 22, color = color, weight = FontWeight.SemiBold)
-            Words(clock(now, ZoneId.systemDefault().id, now), 26)
-        }
-        Box(Modifier.fillMaxWidth().height(2.dp).background(p.line))
     }
 }

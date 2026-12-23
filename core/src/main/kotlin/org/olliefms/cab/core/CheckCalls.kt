@@ -2,6 +2,7 @@ package org.olliefms.cab.core
 
 import java.time.Instant
 import org.olliefms.sdk.models.CheckCallCreate
+import org.olliefms.sdk.orAbsent
 
 /** The three choices on the check call screen. */
 enum class CallStatus { ON_SCHEDULE, DELAYED, PROBLEM }
@@ -32,12 +33,12 @@ fun checkCall(
                 CallStatus.DELAYED -> "delayed"
                 CallStatus.PROBLEM -> "issue"
             },
-            delayReason = delayReason.takeIf { status == CallStatus.DELAYED },
+            delayReason = delayReason.takeIf { status == CallStatus.DELAYED }.orAbsent(),
             recordedAt = at.stamp(),
-            tripStopId = about?.id,
-            lat = lat,
-            lng = lng,
-            eta = eta?.takeIf { about != null }?.stamp(),
+            tripStopId = about?.id.orAbsent(),
+            lat = lat.orAbsent(),
+            lng = lng.orAbsent(),
+            eta = eta?.takeIf { about != null }?.stamp().orAbsent(),
         ),
     )
 }

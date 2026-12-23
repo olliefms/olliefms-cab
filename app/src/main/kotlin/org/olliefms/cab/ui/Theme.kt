@@ -12,9 +12,11 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -25,8 +27,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.olliefms.cab.R
+import org.olliefms.cab.core.mainColor
 
-/** Every colour in the app. A company's own main colour (CB18) will replace [go] and [onGo] alone. */
+/** Every colour in the app. A company's own main colour (CB18) replaces [go] and [onGo] alone. */
 data class Palette(
     val back: Color,
     val card: Color,
@@ -49,6 +52,11 @@ val Day = Palette(
     go = Color(0xFF0E5A47), onGo = Color(0xFFFFFFFF), good = Color(0xFF0E5A47), warn = Color(0xFF754800),
 )
 
+internal fun Palette.with(main: String?): Palette =
+    mainColor(main, card.toArgb() and 0xFFFFFF)?.let { copy(go = Color(it.back or OPAQUE), onGo = Color(it.ink or OPAQUE)) } ?: this
+
+private const val OPAQUE = 0xFF shl 24
+
 val LocalPalette = staticCompositionLocalOf { Night }
 
 /** Whether the app has a narrow pane, as beside a GPS app, rather than the tablet's whole width. */
@@ -65,10 +73,11 @@ private val Overpass = FontFamily(
  * Lays every screen out on one of two boards, 1280 by 800 or 420 by 800, and
  * scales the board to the room there is, so that each screen fits any tablet and
  * any split. Only long notes and the like need more room: see [Rest].
+ * [main] is the company's own colour, such as "#1f6f43".
  */
 @Composable
-fun CabTheme(day: Boolean, content: @Composable () -> Unit) {
-    val palette = if (day) Day else Night
+fun CabTheme(day: Boolean, main: String? = null, content: @Composable () -> Unit) {
+    val palette = remember(day, main) { (if (day) Day else Night).with(main) }
     // Inside Android's own bars, but not the keyboard, which would shrink the board as it opens.
     val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     BoxWithConstraints(Modifier.fillMaxSize().background(palette.back).windowInsetsPadding(bars)) {

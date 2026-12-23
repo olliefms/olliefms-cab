@@ -42,7 +42,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.olliefms.cab.core.Cab
@@ -50,6 +54,9 @@ import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.LocationPlan
 import org.olliefms.cab.core.TabletChoices
 import org.olliefms.cab.core.summary
+import org.olliefms.sdk.Opt
+import org.olliefms.sdk.models.TabletHealth
+import org.olliefms.sdk.orNull
 
 /**
  * Runs for as long as the tablet is on: follows the truck, sends its location
@@ -64,6 +71,8 @@ class CabService : Service() {
     private var cab: Cab? = null
 
     private var offPowerSince: Duration? = null
+    private val powered = MutableStateFlow(false)
+    private val health = MutableStateFlow<TabletHealth?>(null)
     private var sensing: Duration? = null
     private var lastFix: Duration? = null
     private var begun = false
@@ -156,8 +165,18 @@ class CabService : Service() {
     }
 
     private suspend fun follow(cab: Cab): Unit = coroutineScope {
+        // Once it has settled: a loose plug in a shaking mount comes and goes many times a minute.
+        launch {
+            health.filterNotNull().collectLatest {
+                delay(5.seconds)
+                powered.value = it.onPower.orNull() == true
+                cab.report(it)
+            }
+        }
         launch(Dispatchers.Default) { cab.run { app.onScreen.value } }
         launch(Dispatchers.Default) { cab.reporter.run() }
+        // Held open only where the battery does not pay for it, or somebody is looking.
+        launch(Dispatchers.Default) { combine(app.onScreen, powered) { seen, on -> seen || on }.distinctUntilChanged().collectLatest { if (it) cab.listen() } }
         cab.state.collect(::tell)
     }
 
@@ -240,6 +259,14 @@ class CabService : Service() {
             awake?.release()
             awake = null
         }
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val full = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 0)
+        health.value = TabletHealth(
+            batteryPercent = Opt.of(if (level >= 0 && full > 0) (level * 100L / full).coerceIn(0, 100) else null),
+            onPower = Opt.of(on),
+            appVersion = BuildConfig.VERSION_NAME,
+            osVersion = Opt.of("Android ${Build.VERSION.RELEASE}"),
+        )
         sense()
     }
 

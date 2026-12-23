@@ -11,10 +11,12 @@ import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,15 +31,19 @@ import org.olliefms.sdk.OllieException
 import org.olliefms.sdk.OllieJson
 import org.olliefms.sdk.OllieResponseException
 import org.olliefms.sdk.OllieTimeoutException
+import org.olliefms.sdk.Opt
 import org.olliefms.sdk.RequestOptions
 import org.olliefms.sdk.RetryPolicy
 import org.olliefms.sdk.auth.DeviceCredential
 import org.olliefms.sdk.auth.TokenProvider
 import org.olliefms.sdk.models.AvailableTrailer
 import org.olliefms.sdk.models.PermitBook
+import org.olliefms.sdk.models.TabletHealth
+import org.olliefms.sdk.models.TabletVersions
 import org.olliefms.sdk.models.Trip
 import org.olliefms.sdk.models.TripStop
 import org.olliefms.sdk.models.TripTipsItemsItem
+import org.olliefms.sdk.orNull
 import org.olliefms.sdk.positions.FilePositionQueue
 import org.olliefms.sdk.positions.PositionReporter
 
@@ -67,6 +73,8 @@ data class CabState(
     val book: PermitBook? = null,
     /** Pages of them still to come; not those that could not be had just now. */
     val papersMissing: Int = 0,
+    /** The company's logo, once it is on the tablet. */
+    val logo: File? = null,
 ) {
     val now: TripNow? get() = TripNow.of(trips)
 
@@ -107,19 +115,27 @@ class Cab(
     private val showing = Mutex()
     // Syncs in a row that something stopped.
     private var failures = 0
+    // Syncs the server answered.
+    private val turns = MutableStateFlow(0)
     // The trip and places the tips were last read for, and when.
-    private var tipsOf: Pair<String, List<String>>? = null
+    private var tipsOf: Pair<String, List<Pair<String, String>>>? = null
     private var tipsAt = Instant.EPOCH
     // What the permit book was last read for, and when.
     private var bookOf: List<Any?>? = null
     private var bookAt = Instant.EPOCH
-    private val papers = Papers(File(directory, "papers"), now)
+    private val papers = Kept(File(directory, "papers"), now)
+    private val logos = Kept(File(directory, "logo"), now)
+    // The versions of what is in `known`: what still has the same need not be read again.
+    @Volatile private var seen = NOTHING
+    @Volatile private var health: TabletHealth? = null
+    private var healthSent: Pair<Opt<Boolean?>, Instant>? = null
     private val fetching = Mutex()
     private val fetch = Channel<Unit>(Channel.CONFLATED)
     private val mutable = MutableStateFlow(CabState())
     val state: StateFlow<CabState> = mutable.asStateFlow()
 
-    val reporter = PositionReporter(client, FilePositionQueue(File(directory, "positions")))
+    private val points = FilePositionQueue(File(directory, "positions"))
+    val reporter = PositionReporter(client, points)
 
     private val outbox = Outbox(
         File(directory, "actions"),
@@ -127,7 +143,11 @@ class Cab(
         now,
         // Into what is saved too: with no answer to the reading that follows,
         // the screen must not ask for the same thing again.
-        onSent = { sent -> save(known.with(sent.action)) },
+        onSent = { sent ->
+            save(known.with(sent.action))
+            // The server may have made something else of it.
+            seen = NOTHING
+        },
     )
 
     @Serializable
@@ -176,10 +196,37 @@ class Cab(
         wake.trySend(Unit)
     }
 
+    /** Says how the tablet is doing. The office hears of it every 5 minutes, and at once when power comes or goes. */
+    fun report(health: TabletHealth) {
+        val before = this.health
+        this.health = health
+        if (before?.onPower != health.onPower) hurry()
+    }
+
+    /** Holds a line open to the server, until cancelled, so that what the office changes is read within seconds. */
+    suspend fun listen() {
+        while (true) {
+            try {
+                client.me.changesStream().collect { if (it != seen) hurry() }
+            } catch (_: OllieException) {
+                // Taken off its truck, or a server that has no such line: the usual turns still ask.
+            }
+            // Not before the server answers again.
+            val turn = turns.value
+            delay(30_000)
+            turns.first { it != turn }
+        }
+    }
+
     /** Sends and reads, until cancelled. [onScreen] says whether anybody can see the app. */
     suspend fun run(onScreen: () -> Boolean): Unit = coroutineScope {
         // Beside the rest: a scanned page over a weak signal must not hold up an arrival.
-        launch { for (x in fetch) fetchPapers() }
+        launch {
+            for (x in fetch) {
+                fetchLogo()
+                fetchPapers()
+            }
+        }
         while (true) {
             sync(onScreen())
             val state = mutable.value
@@ -197,7 +244,10 @@ class Cab(
 
     /** Sends what is due, then reads this tablet and its trips, and with [miles] how far the next stop is. */
     suspend fun sync(miles: Boolean = false) {
-        syncing.withLock { read() }
+        syncing.withLock {
+            read()
+            if (mutable.value.run { online && !removed }) sendHealth()
+        }
         // Last, with the screen up to date: the routing service can be slow.
         if (miles && mutable.value.run { online && !removed }) readMiles(known.trips)
     }
@@ -211,13 +261,21 @@ class Cab(
                 stopped = e
             }
             // Even when sending stopped: one action in trouble must not leave the trip out of date.
-            val self = client.tabletSelf()
+            // Asked before the rest: what changes in between is read again next time, not missed.
+            val versions = part(null) { client.me.changes() } ?: NOTHING
+            // Other choices let it see other things.
+            if (!same(versions) { it.choices }) seen = NOTHING
+            val self = if (same(versions) { it.crew } && same(versions) { it.brand }) known.self else client.tabletSelf()
+            // Kept before it counts as seen: what follows can fail.
+            if (self != known.self) save(known.copy(self = self))
+            seen = seen.copy(choices = versions.choices, crew = versions.crew, brand = versions.brand)
             val choices = self.tablet
             val trips = when {
-                choices.trip || choices.checkCalls || choices.hours -> ownTrips()
+                !choices.run { trip || checkCalls || hours || trailers } -> emptyList()
+                same(versions) { it.trip } -> known.trips
+                choices.run { trip || checkCalls || hours } -> ownTrips().also { seen = seen.copy(trip = versions.trip) }
                 // Only to know where a trailer is dropped, and not every server lets a tablet ask for that alone.
-                choices.trailers -> part(emptyList()) { ownTrips() }
-                else -> emptyList()
+                else -> part(null) { ownTrips() }?.also { seen = seen.copy(trip = versions.trip) }.orEmpty()
             }
             save(
                 Known(
@@ -232,11 +290,20 @@ class Cab(
             outbox.refused().filter { trips.have(it.queued.action) || it.code == "trip-state" && trips.over(it.queued.action) }.forEach { outbox.dismiss(it.queued.key) }
             show()
             // Each shown as it comes, and asked once: one that is slow or lost holds up nothing already read.
-            if (choices.trailers) save(known.copy(trailers = part(known.trailers) { client.me.equipment(ONCE).trailers.map(Trailer::of) }))
+            if (!choices.trailers) seen = seen.copy(equipment = versions.equipment)
+            else if (!same(versions) { it.equipment }) part(null) { client.me.equipment(ONCE).trailers.map(Trailer::of) }?.let {
+                save(known.copy(trailers = it))
+                seen = seen.copy(equipment = versions.equipment)
+            }
             if (choices.hours) save(known.copy(hours = part(known.hours) { client.hos.available(options = ONCE).items.map { it.left(now()) } }))
-            if (choices.trip) readTips(TripNow.of(trips)) else tipsOf = null
+            if (versions.tips != null && !same(versions) { it.tips }) tipsOf = null
+            seen = seen.copy(tips = versions.tips)
+            if (choices.trip) readTips(TripNow.of(trips), versions.tips != null) else tipsOf = null
             readBook(choices.permitBook, trips)
+            // One unlisted is the last logo, or none: the new one is shown when it is here.
+            self.brand?.logo?.let { if (logos.wants(it)) fetch.trySend(Unit) } ?: logos.only(emptySet())
             failures = if (stopped == null) 0 else failures + 1
+            turns.value++
             mutable.update { it.copy(online = stopped == null || stopped is OllieApiException, removed = false) }
         } catch (e: OllieAuthException) {
             mutable.update { it.copy(online = e.status == 401, removed = e.status == 401) }
@@ -250,12 +317,15 @@ class Cab(
         show()
     }
 
+    // Nothing is the same for a server that has no versions.
+    private inline fun same(versions: TabletVersions, part: (TabletVersions) -> String?): Boolean = part(versions).let { it != null && it == part(seen) }
+
     private suspend fun ownTrips() = client.trips.list(status = listOf("dispatched", "in_transit")).items
 
-    // They change seldom: read again for another trip or other stops, and now and then for a new hazard.
-    private suspend fun readTips(trip: TripNow?) {
-        val asked = trip?.trip?.let { t -> t.id to t.stops.orEmpty().map { it.facility.id } }
-        if (asked == tipsOf && Duration.between(tipsAt, now()).abs() < TIPS_LAST) return
+    // They change seldom: read again for another trip or other stops, and now and then when the server does not say of a new hazard.
+    private suspend fun readTips(trip: TripNow?, told: Boolean) {
+        val asked = trip?.trip?.let { t -> t.id to t.stops.orEmpty().map { it.id to it.facility.id } }
+        if (asked == tipsOf && (told || Duration.between(tipsAt, now()).abs() < TIPS_LAST)) return
         val read = if (trip == null) emptyList() else part(null) { client.trips.tips(trip.trip.id, ONCE).items } ?: return
         save(known.copy(tips = read))
         tipsOf = asked
@@ -266,32 +336,59 @@ class Cab(
     private suspend fun readBook(on: Boolean, trips: List<Trip>) {
         if (!on) {
             // Each time: the app may have stopped between forgetting the book and its pages.
-            papers.only(null)
+            papers.only(emptySet())
             bookOf = null
             return
         }
         val asked = listOf(trips.map { it.id }, known.trailers.map { it.ref }, known.self.roster.map { it.driverProfileId })
         if (asked != bookOf || Duration.between(bookAt, now()).abs() >= BOOK_LAST) {
             part(null) { client.me.permitBook(ONCE) }?.let {
-                papers.only(it)
+                papers.only(it.pages().map { page -> page.name }.toSet())
                 save(known.copy(book = it))
                 bookOf = asked
                 bookAt = now()
             }
         }
-        if (known.book?.let(papers::wanted).orEmpty().isNotEmpty()) fetch.trySend(Unit)
+        if (missing().isNotEmpty()) fetch.trySend(Unit)
+    }
+
+    private fun missing(): List<PaperPage> = known.book?.pages().orEmpty().filter { papers.wants(it.name) }
+
+    // Never stops the rest: the next turn is a minute or five away.
+    private suspend fun sendHealth() {
+        val health = health ?: return
+        val last = healthSent
+        if (last != null && last.first == health.onPower && Duration.between(last.second, now()).abs() < HEALTH_LAST) return
+        val unsent = mutable.value.waiting + try { points.size() } catch (_: IOException) { 0 }
+        try {
+            client.me.reportHealth(health.copy(unsent = unsent.toLong()), ONCE)
+        } catch (_: OllieApiException) {
+            // Such as a server without it: no use asking again at once.
+        } catch (_: OllieException) {
+            return
+        }
+        healthSent = health.onPower to now()
+    }
+
+    /** Keeps the company's logo, if this tablet does not have it yet. */
+    suspend fun fetchLogo(): Unit = fetching.withLock {
+        val brand = known.self.brand ?: return
+        val name = brand.logo?.takeIf(logos::wants) ?: return
+        logos.fetch(name) { scans.logo(brand.logoUrl.orEmpty()) }
+        if (logos.file(name) != null) logos.only(setOf(name))
+        show()
     }
 
     /** Keeps the pages of the permit book that this tablet does not have yet. */
     suspend fun fetchPapers(): Unit = fetching.withLock {
-        for (page in known.book?.let(papers::wanted).orEmpty()) {
-            if (!papers.fetch(page) { scans.me.permitBookPage(page.documentId, page.page, RequestOptions(retry = RetryPolicy.NONE)) }) return
+        for (page in missing()) {
+            if (!papers.fetch(page.name) { scans.me.permitBookPage(page.documentId, page.page, RequestOptions(retry = RetryPolicy.NONE)) }) return
             show()
         }
     }
 
     /** A kept page of the permit book; null when it is not on the tablet. */
-    fun paper(page: PaperPage): File? = papers.file(page)
+    fun paper(page: PaperPage): File? = papers.file(page.name)
 
     // One the server cannot give leaves the rest as good as they are.
     private suspend fun <T> part(old: T, read: suspend () -> T): T = try {
@@ -340,7 +437,8 @@ class Cab(
                 hours = known.hours.crew(known.self, waiting),
                 tips = known.tips,
                 book = known.book,
-                papersMissing = known.book?.let(papers::wanted).orEmpty().size,
+                papersMissing = missing().size,
+                logo = known.self.brand?.logo?.let(logos::file),
             )
         }
     }
@@ -361,15 +459,18 @@ class Cab(
 }
 
 private val TIPS_LAST: Duration = Duration.ofMinutes(5)
+// Less than the usual turn, so that one a little early does not put it off for another.
+private val HEALTH_LAST: Duration = Duration.ofMinutes(4)
 private val BOOK_LAST: Duration = Duration.ofMinutes(15)
 
+private val NOTHING = TabletVersions(null, null, null, null, null, null)
 private val ONCE = RequestOptions(retry = RetryPolicy.NONE, timeoutMillis = 10_000)
 
 // The trips as they will be once the server has the action.
 private fun List<Trip>.with(action: Action): List<Trip> = when (action) {
     is Action.Arrive -> stop(action.tripId, action.stopId) { it.copy(actualArrival = action.at) }
     is Action.Depart -> stop(action.tripId, action.stopId) { it.copy(actualArrival = it.actualArrival ?: action.at, actualDeparture = action.at) }
-    is Action.CheckCall -> action.call.eta?.let { eta -> stop(action.tripId, action.call.tripStopId) { it.copy(eta = eta) } } ?: this
+    is Action.CheckCall -> action.call.eta.orNull()?.let { eta -> stop(action.tripId, action.call.tripStopId.orNull()) { it.copy(eta = eta) } } ?: this
     is Action.Hook, is Action.Drop, is Action.Hours -> this
 }
 

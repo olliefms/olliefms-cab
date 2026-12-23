@@ -3,9 +3,13 @@ package org.olliefms.cab.core
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.serializer
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody
 import org.olliefms.sdk.Decode
 import org.olliefms.sdk.OllieClient
+import org.olliefms.sdk.OperationMeta
 import org.olliefms.sdk.Operations
+import org.olliefms.sdk.RequestOptions
+import org.olliefms.sdk.RetryPolicy
 import org.olliefms.sdk.models.DevicesPairRequest
 
 /** What the company lets this truck's tablet do. The defaults stand in for a server that does not say. */
@@ -38,12 +42,19 @@ data class TabletSelf(
     val truck: Truck? = null,
     val roster: List<Seated> = emptyList(),
     val tablet: TabletChoices = TabletChoices(),
+    val brand: Brand? = null,
 ) {
     @Serializable
     data class Truck(val id: String, val unitNumber: String? = null)
 
     @Serializable
     data class Seated(val driverProfileId: String, val name: String? = null)
+
+    /** The company. Its logo is a path on the server, another one when the logo changes. */
+    @Serializable
+    data class Brand(val name: String, val mainColor: String? = null, val logoUrl: String? = null) {
+        internal val logo: String? get() = logoUrl?.takeIf { it.startsWith("/") }?.substringAfterLast('/')
+    }
 }
 
 /** What pairing gives, once: the tablet's own sign-in. */
@@ -60,6 +71,10 @@ suspend fun pair(link: PairingLink, http: OkHttpClient): PairedTablet {
     return PairedTablet(link.server, answer.device.id, answer.device.name, answer.secret)
 }
 
-// The SDK has no names for the seated drivers yet, though the server sends them. Once it does, use its me.get().
+// Not the SDK's me.get(), which needs every field: a server a version behind must not leave the tablet with nothing.
 internal suspend fun OllieClient.tabletSelf(): TabletSelf =
     transport.call(Operations.meGet, mapOf(), listOf(), null, Decode.Json(serializer<TabletSelf>()))
+
+// Public, and at an address of its own for each logo, so not one of the SDK's operations.
+internal suspend fun OllieClient.logo(path: String): ResponseBody =
+    transport.call(OperationMeta("brand.logo", "GET", path, idempotent = false, retrySafe = true, public = true, scopes = null), mapOf(), listOf(), null, Decode.Binary, RequestOptions(retry = RetryPolicy.NONE))
