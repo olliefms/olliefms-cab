@@ -1,5 +1,7 @@
 package org.olliefms.cab
 
+import org.olliefms.cab.core.summary
+import org.olliefms.cab.core.idle
 import android.os.SystemClock
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -319,6 +321,30 @@ class ScreensTest {
         compose.waitForIdle()
         compose.onNodeWithText("Arrive").assertExists()
     }
+
+    private fun done(name: String) {
+        val done = state().let { s -> s.copy(trips = s.trips.map { t -> t.copy(stops = t.stops!!.map { it.copy(actualDeparture = it.appointmentStart) }) }) }
+        val driving = mutableStateOf(false)
+        val shown = mutableStateOf(done)
+        show { if (driving.value) DrivingScreen(shown.value, now) else StoppedScreen(shown.value, now, doing) }
+        compose.onNodeWithText("Trip 4471 done").assertExists()
+        picture(name)
+        driving.value = true
+        compose.onNodeWithText("Trip 4471 done").assertExists()
+        assertEquals("Truck 1208" to "Trip 4471 done", summary(done, now))
+        assertEquals("No trip", done.copy(trips = emptyList()).idle())
+        shown.value = done.copy(trips = done.trips.map { t -> t.copy(stops = t.stops!!.map { if (it.id == "4") it.copy(type = "waypoint") else it }) })
+        driving.value = false
+        compose.onNodeWithText("Trip 4471 is waiting for its next stop").assertExists()
+        picture("$name-waiting")
+    }
+
+    @Test
+    fun `a trip with every stop left is done`() = done("trip-done")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `a trip with every stop left is done beside a GPS app`() = done("trip-done-split")
 
     @Test
     @Config(qualifiers = SPLIT)

@@ -47,6 +47,7 @@ import org.olliefms.cab.core.details
 import org.olliefms.cab.core.eta
 import org.olliefms.cab.core.etaAt
 import org.olliefms.cab.core.handling
+import org.olliefms.cab.core.idle
 import org.olliefms.cab.core.kind
 import org.olliefms.cab.core.lateBy
 import org.olliefms.cab.core.leftAt
@@ -104,7 +105,7 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
                     tab == Tab.TRAILER -> TrailerPage(state, doing)
                     tab == Tab.HOURS -> HoursPage(state, now, doing)
                     tab == Tab.PERMITS -> PapersPage(state, now, doing)
-                    trip == null -> Words("No trip", if (narrow) 56 else 72)
+                    trip == null -> Words(state.idle(), if (narrow) 48 else 64, lines = 6)
                     tab == Tab.TRIP -> TripPage(state, trip, now, doing)
                     else -> CallPage(trip, trip.ahead?.let { state.eta(it, now, driving = false) }, now) { status, reason, eta ->
                         doing.checkCall(trip, status, reason, eta)
