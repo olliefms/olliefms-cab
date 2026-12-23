@@ -22,7 +22,9 @@ advance.
 
 - **When Cab is on Google Play:** approve it in your service's managed Google
   Play store. It is not there yet.
-- **Until then:** upload an APK to your service as a private app. An app
+- **Until then:** build a release signed with a key of your own, and keep that key: every
+  update needs it. Upload it to your service as a private app, as an APK or app
+  bundle, whichever it takes. An app
   ID can be used once in all of Google Play, and one
   [published privately can never be made public](https://support.google.com/work/android/answer/6145139).
   So **build it with an app ID of your own** (`applicationId` in
@@ -65,7 +67,7 @@ own, don't force another.
 
 ### Battery
 
-Android has no standard policy for this one. Cab asks for it once, as
+Cab does not support a standard policy for this one yet. Cab asks for it once, as
 **Run in the background**: allow it while you set the tablet up. Without it,
 location still starts after a restart and after an update, but Android may refuse
 to start it again if something else ended it.
@@ -121,5 +123,5 @@ battery, and whether it has power.
 `scripts/test-managed.sh` puts a virtual tablet under management with this
 policy on every change, on Android 10 and 16. It then tries to uninstall Cab
 and to force stop it (not on Android 10), updates it, and restarts the tablet. Location
-has to be running after each. It uses Android's own management functions, not a
+has to arrive after each, from a simulated GPS. It uses Android's own management functions, not a
 commercial service, and has not been tried on a managed Samsung tablet.

@@ -1,10 +1,12 @@
 OllieFMS Cab is built with the work of others:
 
-Under the Apache License 2.0: AndroidX and Jetpack Compose (The Android Open Source Project), Kotlin, kotlinx.coroutines and kotlinx.serialization (JetBrains), OkHttp and Okio (Square), ZXing (ZXing authors), Guava, AutoValue, Dagger and J2ObjC annotations (Google), JSpecify, and Conscrypt with BoringSSL (Google).
+Under the Apache License 2.0: AndroidX and Jetpack Compose (The Android Open Source Project), Kotlin, kotlinx.coroutines and kotlinx.serialization (JetBrains), OkHttp and Okio (Square), ZXing (ZXing authors), Guava, AutoValue, Dagger, J2ObjC and FindBugs JSR 305 annotations (Google and FindBugs), javax.inject and jakarta.inject, JSpecify, and Conscrypt with BoringSSL (Google).
 
 Under a BSD license: libyuv (The LibYuv Project Authors), inside CameraX.
 
 Under the MIT License: Checker Framework annotations (the Checker Framework developers).
+
+Under the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/): the Public Suffix List, inside OkHttp. Its source is at https://publicsuffix.org/list/.
 
 Under the SIL Open Font License 1.1: the Overpass font.
 

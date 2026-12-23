@@ -708,7 +708,7 @@ class ScreensTest {
         compose.onNodeWithText("GNU AFFERO GENERAL PUBLIC LICENSE", substring = true).assertExists()
         press("Close")
         press("Other licenses")
-        compose.onNodeWithText("OkHttp", substring = true).assertExists()
+        compose.onNodeWithText("OkHttp and Okio", substring = true).assertExists()
         press("Close")
         press("Close")
         assertEquals(listOf("https://olliefms.org/privacy/cab", "close"), did)

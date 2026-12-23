@@ -178,16 +178,18 @@ class MainActivity : ComponentActivity() {
         when (val now = pairing) {
             Pairing.Loading -> Unit
             Pairing.Stuck -> Stuck()
-            Pairing.None -> if (about.value) About() else Pairs()
+            Pairing.None -> Pairs()
             is Pairing.Done -> {
                 val state by now.cab.state.collectAsStateWithLifecycle()
                 val need = needs.value.firstOrNull { it !in later.value }
                 val truck by app.truck.collectAsStateWithLifecycle()
+                // Left open, it does not hide the stop once the truck gets there, or the truck just paired.
+                LaunchedEffect(truck.driving) { about.value = false }
                 when {
                     // First, so that nothing opens the keyboard on the road.
                     truck.driving -> Main(now.cab, state, truck)
-                    about.value -> About()
                     state.removed -> Pairs()
+                    about.value -> About()
                     need != null -> SetupScreen(need, { allow(need) }, { later.value += need })
                     else -> Main(now.cab, state, truck)
                 }
@@ -237,7 +239,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        PairScreen(
+        // In here, so that what was tried and what came of it are kept meanwhile.
+        if (about.value) About() else PairScreen(
             busy, problem,
             if (camera.value) { modifier ->
                 Scanner(modifier) { text ->

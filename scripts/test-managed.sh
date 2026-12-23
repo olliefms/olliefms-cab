@@ -17,12 +17,20 @@ fail() {
   adb logcat -d -t 300 -s Cab:V ActivityManager:W AndroidRuntime:E DevicePolicyManager:V || true
   exit 1
 }
-running() { adb shell dumpsys activity services $CAB/.CabService | tr -d '\r' | grep -q "isForeground=true"; }
-wait_running() {
-  for _ in $(seq "$1"); do running && return 0; sleep 2; done
+# Into a variable first: grep -q stops reading at the first match, which pipefail takes for a failure.
+has() { local text; text=$(adb shell "$1" | tr -d '\r'); grep -q "$2" <<< "$text"; }
+running() { has "dumpsys activity services $CAB/.CabService" "isForeground=true"; }
+granted() { has "dumpsys package $CAB" "android.permission.$1: granted=true"; }
+asked() { has "dumpsys notification --noredact" "Location stopped"; }
+# Whether Cab was given a location since the log was last cleared.
+arrives() {
+  for _ in $(seq "$1"); do
+    adb emu geo fix -90.0 35.0 >/dev/null
+    has "logcat -d -s Cab:I" "Location arrives" && running && return 0
+    sleep 2
+  done
   return 1
 }
-granted() { adb shell dumpsys package $CAB | tr -d '\r' | grep -q "android.permission.$1: granted=true"; }
 screen() {
   adb shell uiautomator dump /sdcard/screen.xml >/dev/null 2>&1 || true
   adb shell cat /sdcard/screen.xml | tr -d '\r'
@@ -47,23 +55,29 @@ if [ "$SDK" -ge 30 ]; then
   adb shell pm grant $CAB android.permission.ACCESS_FINE_LOCATION
   adb shell pm revoke $CAB android.permission.ACCESS_BACKGROUND_LOCATION
   adb shell input keyevent KEYCODE_HOME
+  adb logcat -c
   adb install -r $APK/debug/app-debug.apk
-  asked() { adb shell dumpsys notification --noredact | tr -d '\r' | grep -q "Location stopped"; }
   for _ in $(seq 15); do asked && break; sleep 2; done
   asked || fail "nobody was asked to open the app"
+  if arrives 10; then fail "location arrived without leave, so this proves nothing"; fi
+  adb logcat -c
   adb shell am start -W -n $CAB/.MainActivity
-  wait_running 15 || fail "location did not start when the app was opened"
+  arrives 30 || fail "location did not start when the app was opened"
+  if asked; then fail "the driver is still asked to open the app"; fi
 fi
 
 say "Applying the company's policy"
+# So that it starts afresh below: the policy ends force stops.
+adb shell am force-stop $CAB
 adb shell am broadcast -n $MANAGER/.Apply | tee /tmp/policy.txt
 grep -q "ACCESS_FINE_LOCATION=true" /tmp/policy.txt || fail "the policy was not applied"
 if grep -q "=false" /tmp/policy.txt; then fail "a policy was not taken"; fi
 for p in ACCESS_FINE_LOCATION ACCESS_BACKGROUND_LOCATION CAMERA; do granted $p || fail "$p was not granted"; done
 
+adb logcat -c
 say "Opening it: only the battery is still asked for"
 adb shell am start -W -n $CAB/.MainActivity
-wait_running 15 || fail "location did not start"
+arrives 30 || fail "location did not start"
 for _ in $(seq 10); do screen > /tmp/screen.xml; grep -q "Run in the background" /tmp/screen.xml && break; sleep 2; done
 grep -q "Run in the background" /tmp/screen.xml || { cat /tmp/screen.xml; fail "expected the battery question"; }
 
@@ -86,14 +100,15 @@ if [ "$SDK" -ge 30 ]; then
 fi
 
 say "Updating it, without opening it"
+adb logcat -c
 adb install -r $APK/debug/app-debug.apk
-wait_running 30 || fail "location did not start after an update"
+arrives 30 || fail "location did not start after an update"
 
 say "Restarting the tablet, without opening it"
 adb reboot
 adb wait-for-device
 for _ in $(seq 120); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
-wait_running 90 || fail "location did not start after a restart"
+arrives 90 || fail "location did not start after a restart"
 granted ACCESS_BACKGROUND_LOCATION || fail "the permission was lost in a restart"
 
 say "All held"

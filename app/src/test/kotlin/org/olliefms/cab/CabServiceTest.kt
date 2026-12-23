@@ -133,6 +133,33 @@ class CabServiceTest {
     }
 
     @Test
+    fun `without precise location it asks to be opened, whatever else is allowed`() {
+        shadowOf(app).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        app.use(cab)
+        val service = Robolectric.buildService(CabService::class.java).create().startCommand(0, 1)
+        assertFalse(CabService.sees)
+        assertNotNull(shadowOf(app.getSystemService(NotificationManager::class.java)).getNotification(2))
+        service.destroy()
+    }
+
+    @Test
+    @Config(sdk = [36])
+    fun `brought back by Android, it asks nothing and the first location settles it`() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        app.use(cab)
+        val notes = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val service = Robolectric.buildService(CabService::class.java).create()
+        service.get().onStartCommand(null, 0, 1)
+        ShadowLooper.runUiThreadTasks()
+        assertEquals(null, notes.getNotification(2))
+        assertFalse(CabService.sees)
+        drive(0.0, 35.0)
+        assertTrue(CabService.sees)
+        service.destroy()
+    }
+
+    @Test
     fun `a reboot starts it, a stranger's broadcast does not`() {
         shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
         app.use(cab)

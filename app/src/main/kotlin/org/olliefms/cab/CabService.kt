@@ -79,6 +79,7 @@ class CabService : Service() {
     // The last one worth believing: a rough one must not keep an old place alive.
     private var lastFix: Duration? = null
     private var begun = false
+    private var found = false
     private var awake: PowerManager.WakeLock? = null
     private val sending by lazy {
         getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cab:sending").apply { setReferenceCounted(false) }
@@ -153,8 +154,14 @@ class CabService : Service() {
             return START_NOT_STICKY
         }
         // Allowed only while the app is in use, a service started from behind other apps runs but gets no location.
-        sees = sees || app.onScreen.value || always(this)
-        if (sees) getSystemService(NotificationManager::class.java).cancel(OPEN) else askToOpen(this)
+        if (allowed(this) && (sees || app.onScreen.value || always(this))) {
+            seen()
+        } else {
+            sees = false
+            // Without an intent Android itself brought the service back, and lets it see what it saw before.
+            // The first location shows it. Otherwise Restart's next turn asks.
+            if (intent != null) askToOpen(this)
+        }
         // The permission may have changed since the last start.
         sensing = null
         sense()
@@ -217,7 +224,15 @@ class CabService : Service() {
         }
     }
 
+    private fun seen() {
+        sees = true
+        getSystemService(NotificationManager::class.java).cancel(OPEN)
+    }
+
     private fun onFix(fix: Location) {
+        if (!found) Log.i("Cab", "Location arrives")
+        found = true
+        if (!sees) seen()
         val at = fix.elapsedRealtimeNanos.nanoseconds
         val driving = gate.fix(if (fix.hasSpeed()) fix.speed * MPH else null, at)
         // A fix from phone masts or Wi-Fi has neither, and carries the tablet's own clock.
