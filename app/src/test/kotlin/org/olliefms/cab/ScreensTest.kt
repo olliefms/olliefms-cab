@@ -58,6 +58,10 @@ import org.olliefms.cab.core.TripNow
 import org.olliefms.cab.ui.AboutScreen
 import org.olliefms.cab.ui.Bar
 import org.olliefms.cab.ui.CabTheme
+import org.olliefms.cab.ui.Day
+import androidx.compose.ui.graphics.Color
+import org.olliefms.cab.ui.palette
+import org.olliefms.cab.ui.Night
 import org.olliefms.cab.ui.Doing
 import org.olliefms.cab.ui.DrivingScreen
 import org.olliefms.cab.ui.Need
@@ -209,6 +213,22 @@ class ScreensTest {
         // Beside another app the top line has no logo.
         if ("split" !in name) compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Ridgeway Freight").fetchSemanticsNodes().isNotEmpty() }
         picture("painted-$name")
+    }
+
+    @Test
+    fun `a company's palette goes where it belongs, and nothing changes without one`() {
+        assertEquals(listOf(Day, Night), listOf(true, false).map { palette(it, null) })
+        assertEquals(listOf(Day, Night), listOf(true, false).map { palette(it, TabletSelf.Brand("Ridgeway Freight")) })
+        val red = palette(true, painted("red"))
+        assertEquals(
+            listOf(0xFFFCF9F9, 0xFFD3202F, 0xFFFFFFFF, 0xFF1D2F66, 0xFFFFFFFF, 0xFF1D2F66).map(::Color),
+            listOf(red.back, red.go, red.navOn, red.nav, red.onNav, red.onNavOn),
+        )
+        assertEquals(listOf(Day.good, Day.warn, Night.good, Night.warn), listOf(red.good, red.warn, red.navGood, red.navWarn))
+        // One that cannot be used leaves the main colour, as from a server without palettes.
+        val main = TabletSelf.Brand("Ridgeway Freight", "#1f3f8f")
+        assertEquals(palette(true, main), palette(true, main.copy(palette = TabletSelf.Palette())))
+        assertEquals(Day.back to Color(0xFF1F3F8F), palette(true, main).let { it.back to it.mark })
     }
 
     @Test

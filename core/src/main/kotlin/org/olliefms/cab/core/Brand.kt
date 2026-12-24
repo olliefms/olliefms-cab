@@ -42,8 +42,8 @@ fun companyColors(palette: TabletSelf.Palette?, day: Boolean, good: Int, warn: I
     val grounds = listOf(c.background, c.surface)
     val reads = grounds.all { ground ->
         contrast(c.text, ground) >= 12 && listOf(c.textMuted, good, warn).all { contrast(it, ground) >= 6 } &&
-            contrast(c.accent, ground) >= CLEAR && contrast(c.button, ground) >= 1.25
-    } && contrast(c.onButton, c.button) >= 4.5 && contrast(c.onNav, c.nav) >= 7 && contrast(c.onNavActive, c.navActive) >= 7 &&
+            listOf(c.accent, c.control).all { contrast(it, ground) >= CLEAR } && contrast(c.border, ground) >= 1.5 && contrast(c.button, ground) >= 1.25
+    } && contrast(c.navActive, c.nav) >= CLEAR && contrast(c.onButton, c.button) >= 4.5 && contrast(c.onNav, c.nav) >= 7 && contrast(c.onNavActive, c.navActive) >= 7 &&
         listOf(navGood, navWarn).all { contrast(it, c.nav) >= 4.5 }
     // Night stays dark, and day light enough for the sun.
     val lit = if (day) light(c.background) >= 0.9 && light(c.surface) >= 0.75 else light(c.background) <= 0.01 && light(c.surface) <= 0.025 && light(c.nav) <= 0.025

@@ -711,10 +711,33 @@ class CabTest {
         assertEquals(0xD3202F, colors(red, true)!!.button)
         fun changed(name: String, to: String?) = red.copy(tablet = red.tablet!!.let { t -> t.copy(light = if (to == null) t.light - name else t.light + (name to to)) })
         // Missing, no colour, words that fade, a dark page by day, a menu the status words fade on.
-        val bad = listOf("nav" to null, "text" to "red", "textMuted" to "#a0a0a0", "background" to "#202020", "nav" to "#8090b0", "onButton" to "#d02030")
+        val bad = listOf("nav" to null, "text" to "red", "textMuted" to "#a0a0a0", "background" to "#202020", "nav" to "#8090b0", "onButton" to "#d02030", "control" to "#f2ebea", "border" to "#fcf9f9", "navActive" to "#1d2f66")
         for ((name, to) in bad) assertNull(colors(changed(name, to), true), "$name $to")
         assertNotNull(colors(changed("nav", null), false))
         assertNull(companyColors(null, true, 0, 0, 0, 0))
+    }
+
+    @Test
+    fun `a palette is kept for opening without signal, and an odd one costs nothing else`() = runBlocking {
+        fun brand(palette: String) { self = """{"id":"p","kind":"device","truck":{"id":"t","unitNumber":"12"},"brand":{"name":"Ridge","mainColor":"#1f6f43","palette":$palette}}""" }
+        brand("""{"light":{},"menu":[1],"tablet":{"light":{"nav":"#1d2f66","text":null,"shade":0.5,"soft":{"a":"b"}},"dark":null,"dusk":{}}}""")
+        val cab = cab()
+        cab.sync()
+        val kept = TabletSelf.Palette(TabletSelf.Shades(mapOf("nav" to "#1d2f66"), emptyMap()))
+        assertEquals(kept, cab.state.value.self.brand?.palette)
+        down = true
+        val again = cab()
+        again.load()
+        assertEquals(kept, again.state.value.self.brand?.palette)
+        down = false
+        for (odd in listOf("[]", "null", "7", "\"red\"", "{}", """{"tablet":[]}""", """{"tablet":null}""")) {
+            brand(odd)
+            val next = cab()
+            next.sync()
+            assertEquals("12", next.state.value.self.truck?.unitNumber, odd)
+            assertEquals("#1f6f43", next.state.value.self.brand?.mainColor, odd)
+            assertNull(companyColors(next.state.value.self.brand?.palette, true, 0, 0, 0, 0), odd)
+        }
     }
 
     private fun leg(stop: String, progress: String) =

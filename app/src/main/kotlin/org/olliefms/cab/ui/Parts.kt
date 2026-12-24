@@ -153,7 +153,7 @@ fun Entry(label: String, value: String, keyboard: KeyboardType, change: (String)
             ),
             decorationBox = { field ->
                 Box(
-                    Modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(14.dp)).background(p.card).border(2.dp, p.line, RoundedCornerShape(14.dp)).padding(horizontal = 20.dp),
+                    Modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(14.dp)).background(p.card).border(2.dp, p.edge, RoundedCornerShape(14.dp)).padding(horizontal = 20.dp),
                     Alignment.CenterStart,
                 ) { field() }
             },
