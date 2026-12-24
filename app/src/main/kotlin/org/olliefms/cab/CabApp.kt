@@ -101,16 +101,47 @@ class CabApp : Application() {
     /** Whether the app can be seen, in part of the screen or all of it. */
     val onScreen = MutableStateFlow(false)
 
+    // Whether the last process ended with the app on screen. An update covers the screen a moment before it ends the app.
+    private fun leftOpen(): Boolean {
+        if (kept.getBoolean(OPEN, false)) return true
+        val left = kept.getLong(LEFT, 0)
+        return left > 0 && packageManager.getPackageInfo(packageName, 0).lastUpdateTime - left in 0..UPDATING
+    }
+
+    /**
+     * Whatever this process was started for may never come: an update can end the screen it was meant for, and lose the
+     * message that would start location again. Soon, as Android stops a process that has nothing to do.
+     */
+    private suspend fun comeBack(leftOpen: Boolean) {
+        delay(5_000)
+        if (!mayBePaired()) return
+        if (!CabService.sees) {
+            Log.i("Cab", "Starting location again: nothing else did")
+            CabService.start(this)
+        }
+        if (!leftOpen) return
+        delay(5_000)
+        if (onScreen.value) return
+        kept.edit { putBoolean(OPEN, false).remove(LEFT) }
+        // Else the driver is asked to open it already, for the location.
+        if (CabService.sees) CabService.sayClosed(this)
+    }
+
     override fun onCreate() {
         super.onCreate()
+        val leftOpen = leftOpen()
+        scope.launch(Dispatchers.Main) { comeBack(leftOpen) }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 onScreen.value = true
+                kept.edit { putBoolean(OPEN, true) }
+                CabService.opened(this@CabApp)
                 (pairing.value as? Pairing.Done)?.cab?.hurry()
             }
 
             override fun onStop(owner: LifecycleOwner) {
                 onScreen.value = false
+                kept.edit { putBoolean(OPEN, false).putLong(LEFT, System.currentTimeMillis()) }
             }
         })
         scope.launch(Dispatchers.IO) {
@@ -168,6 +199,9 @@ class CabApp : Application() {
 
     private companion object {
         const val DRIVING = "driving"
+        const val OPEN = "open"
+        const val LEFT = "left"
+        const val UPDATING = 15_000L
         val CLOCK_OFF: Duration = Duration.ofMinutes(1)
         val DEVICE_ID = Regex("[A-Za-z0-9-]{1,64}")
     }

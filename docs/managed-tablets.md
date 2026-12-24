@@ -104,7 +104,8 @@ else. A scanned code has the address in it and needs no setting.
 ## Updates
 
 Android closes an app while it updates it. Cab starts again by itself, and
-keeps its pairing and whatever it had not sent. Google Play normally waits for
+keeps its pairing and whatever it had not sent. Android doesn't let it come back
+onto the screen by itself, so if it was there, a notification asks for a tap. Google Play normally waits for
 charging, Wi-Fi and an app not in use, and Cab is always in use, so choose high priority
 or a maintenance window at night.
 

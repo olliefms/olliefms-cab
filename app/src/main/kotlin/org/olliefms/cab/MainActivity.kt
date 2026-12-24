@@ -262,7 +262,9 @@ class MainActivity : ComponentActivity() {
 
     private fun said(e: Throwable): String = when {
         e is OllieApiException && e.status == 401 -> "Wrong or expired code"
-        e is OllieApiException && e.status == 429 -> "Too many tries. Wait a few minutes."
+        // A demo company's code can be used up for the day.
+        e is OllieApiException && e.status == 429 ->
+            if ((e.retryAfterMillis ?: 0) > 15 * 60_000) "Too many tries. Try again tomorrow." else "Too many tries. Wait a few minutes."
         e is OllieApiException && e.status == 404 -> "This server cannot pair tablets yet"
         e is OllieException -> e.shut() ?: "No answer from the server"
         else -> "Pairing failed"

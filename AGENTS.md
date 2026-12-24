@@ -22,7 +22,8 @@ The design record, with the reasons, is https://claude.ai/artifact/RSjKocoLeyRxF
   - `Outbox.kt`: keeps what the driver did until the server has it.
 - `app/`: the Android app.
   - `CabService.kt`: runs for as long as the tablet is on; location, sending and the notification live here.
-  - `Restart.kt`: starts it again after a reboot, an update, or Android closing the app.
+  - `Restart.kt`: starts it again after a reboot, an update, or Android closing the app. `CabApp.comeBack` does so for a
+    process that was started for nothing, as an update can leave behind, and asks for a tap if the app was on screen.
   - `Tls.kt`: post-quantum key exchange, from Conscrypt. Every connection goes through `CabApp.http`, which has it.
   - `ui/`: the screens, in Compose. `Theme.kt` has every colour, and scales each screen from one of two boards
     (1280 by 800, or 420 by 800 for a split screen). Sizes in the screens are the board's.

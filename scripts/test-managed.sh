@@ -150,6 +150,15 @@ for n in 1 2 3; do
   arrives 120 || fail "location did not start again after update $n"
 done
 
+say "Updating it while it is open, and nobody touches it"
+adb shell am start -W -n $CAB/.MainActivity
+sleep 5
+clear_log
+adb install -r $APK/debug/app-debug.apk
+arrives 15 || fail "location did not start again at once"
+for _ in $(seq 15); do has "dumpsys notification --noredact" "NotificationRecord(.*pkg=$CAB .* id=3 " && told=1 && break; sleep 2; done
+[ "${told:-}" = 1 ] || fail "nobody is told that it closed"
+
 say "Ended with nobody told, as when an update's message is lost"
 adb root || true
 # The connection drops a moment after this, not at once.
@@ -169,5 +178,18 @@ sleep 3
 if running; then fail "it was not ended, so this proves nothing"; fi
 arrives 120 || fail "nothing started location again"
 adb logcat -d -s Cab:I | grep "Starting location again: $CAB.WATCH" || fail "something else started it"
+
+# Started by a waking, with nobody opening it: Android then says in its log that it may not have location.
+# SOAK is for how many minutes to see that it does, and keeps it. Parked, a point is kept every 5.
+if [ "${SOAK:-0}" -gt 0 ]; then
+  say "Left alone for $SOAK minutes after that"
+  for n in $(seq $((SOAK / 6))); do
+    clear_log
+    for _ in $(seq 24); do adb shell am broadcast -n $MANAGER/.Gps >/dev/null; sleep 15; done
+    points=$(adb logcat -d -s Cab:D | grep -c "Point kept" || true)
+    echo "Minute $((n * 6)): $points kept"
+    [ "$points" -gt 0 ] || fail "no point was kept for 6 minutes"
+  done
+fi
 
 say "All held"

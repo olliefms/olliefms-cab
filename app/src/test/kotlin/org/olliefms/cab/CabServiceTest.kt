@@ -95,6 +95,55 @@ class CabServiceTest {
         screen.destroy()
     }
 
+    private fun after(seconds: Long) {
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(seconds))
+        ShadowLooper.runUiThreadTasks()
+    }
+
+    @Test
+    fun `a process that nothing came to starts location by itself`() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        app.use(cab)
+        ShadowLooper.runUiThreadTasks()
+        after(4)
+        assertEquals(null, shadowOf(app).nextStartedService)
+        after(2)
+        assertEquals(CabService::class.java.name, shadowOf(app).nextStartedService?.component?.className)
+    }
+
+    @Test
+    fun `ended on screen, it says so until it is opened`() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        app.use(cab)
+        val service = Robolectric.buildService(CabService::class.java).create().startCommand(0, 1)
+        val notes = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val kept = app.getSharedPreferences("truck", Context.MODE_PRIVATE)
+        fun again() {
+            app.onCreate()
+            ShadowLooper.runUiThreadTasks()
+            after(6)
+            after(6)
+        }
+        // Closed by a person, long before.
+        kept.edit().putBoolean("open", false).putLong("left", 1).commit()
+        again()
+        assertEquals(null, notes.getNotification(3))
+        kept.edit().putBoolean("open", true).commit()
+        again()
+        assertEquals("OllieFMS Cab closed", notes.getNotification(3).extras.getString(Notification.EXTRA_TITLE))
+        CabService.opened(app)
+        assertEquals(null, notes.getNotification(3))
+        // Said once.
+        again()
+        assertEquals(null, notes.getNotification(3))
+        // Covered by the update a moment before it ended the app.
+        shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).lastUpdateTime = 1_000_500
+        kept.edit().putLong("left", 1_000_000).commit()
+        again()
+        assertNotNull(notes.getNotification(3))
+        service.destroy()
+    }
+
     @Test
     fun `without a pairing it is never started`() {
         shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
