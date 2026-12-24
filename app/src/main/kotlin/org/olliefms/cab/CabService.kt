@@ -106,6 +106,7 @@ class CabService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        runs = true
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.running), NotificationManager.IMPORTANCE_LOW),
         )
@@ -258,6 +259,7 @@ class CabService : Service() {
         // Android lets the tablet sleep again as soon as this returns, with nothing sent yet.
         if (keep || turn) sending.acquire(SEND_MILLIS)
         if (!keep) return
+        Log.d("Cab", "Point kept")
         app.scope.launch {
             try {
                 cab.reporter.record(
@@ -335,6 +337,7 @@ class CabService : Service() {
             .build()
 
     override fun onDestroy() {
+        runs = false
         sees = false
         try {
             LocationManagerCompat.removeUpdates(getSystemService(LocationManager::class.java), listener)
@@ -360,10 +363,17 @@ class CabService : Service() {
         private const val NOTE = 1
         private const val OPEN = 2
         private const val OPEN_CHANNEL = "stopped"
+        private const val CLOSED = 3
+        private const val CLOSED_CHANNEL = "closed"
         private const val MPH = 2.2369363
 
         fun allowed(context: Context): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+        /** Whether it runs, with or without the location. */
+        @Volatile
+        var runs = false
+            private set
 
         /** Whether it runs and Android gives it the location. */
         @Volatile
@@ -375,15 +385,26 @@ class CabService : Service() {
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
 
         /** Says that nothing is sent until somebody opens the app, which a tap on it does. */
-        private fun askToOpen(context: Context) {
+        private fun askToOpen(context: Context) =
+            tapToOpen(context, OPEN, OPEN_CHANNEL, NotificationManager.IMPORTANCE_HIGH, R.string.stopped, R.string.open_to_send)
+
+        /** Says that the app went off the screen by itself. Android lets no app come back there without a tap. */
+        fun sayClosed(context: Context) =
+            tapToOpen(context, CLOSED, CLOSED_CHANNEL, NotificationManager.IMPORTANCE_DEFAULT, R.string.closed, R.string.open_again)
+
+        /** Somebody opened the app. */
+        fun opened(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(CLOSED)
+
+        private fun tapToOpen(context: Context, id: Int, channel: String, importance: Int, title: Int, text: Int) {
             val manager = context.getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(NotificationChannel(OPEN_CHANNEL, context.getString(R.string.stopped), NotificationManager.IMPORTANCE_HIGH))
+            manager.createNotificationChannel(NotificationChannel(channel, context.getString(title), importance))
             manager.notify(
-                OPEN,
-                NotificationCompat.Builder(context, OPEN_CHANNEL)
+                id,
+                NotificationCompat.Builder(context, channel)
                     .setSmallIcon(R.drawable.ic_truck)
-                    .setContentTitle(context.getString(R.string.stopped))
-                    .setContentText(context.getString(R.string.open_to_send))
+                    .setContentTitle(context.getString(title))
+                    .setContentText(context.getString(text))
+                    .setAutoCancel(true)
                     .setOnlyAlertOnce(true)
                     .setContentIntent(PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
                     .build(),

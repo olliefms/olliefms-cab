@@ -1,6 +1,7 @@
 package org.olliefms.cab
 
 import android.app.Application
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.VisibleForTesting
@@ -101,17 +102,62 @@ class CabApp : Application() {
     /** Whether the app can be seen, in part of the screen or all of it. */
     val onScreen = MutableStateFlow(false)
 
+    // Whether this process has been on screen.
+    private var opened = false
+
+    // Whether the last process ended with the app on screen. An update covers the screen a moment before it ends the app.
+    private fun leftOpen(): Boolean {
+        if (kept.getBoolean(OPEN, false)) return true
+        val left = kept.getLong(LEFT, 0)
+        return left > 0 && packageManager.getPackageInfo(packageName, 0).lastUpdateTime - left in 0..UPDATING
+    }
+
+    /**
+     * Whatever this process was started for may never come: an update can end the screen it was meant for, and lose the
+     * message that would start location again. Soon, as Android stops a process that has nothing to do.
+     */
+    private suspend fun comeBack(leftOpen: Boolean) {
+        delay(5_000)
+        if (!mayBePaired()) return
+        // One that runs and still waits for its first location is left to it.
+        if (!CabService.runs) {
+            Log.i("Cab", "Starting location again: nothing else did")
+            CabService.start(this)
+        }
+        if (!leftOpen) return
+        // Until then the driver is asked to open it for the location, if for anything.
+        do delay(5_000) while (!CabService.sees && !opened)
+        if (opened) return
+        kept.edit { putBoolean(OPEN, false).remove(LEFT) }
+        CabService.sayClosed(this)
+    }
+
+    @VisibleForTesting
+    internal fun shown() {
+        onScreen.value = true
+        opened = true
+        kept.edit { putBoolean(OPEN, true) }
+        CabService.opened(this)
+        (pairing.value as? Pairing.Done)?.cab?.hurry()
+    }
+
+    @VisibleForTesting
+    internal fun hidden() {
+        onScreen.value = false
+        // Behind a dark screen it is still the app that the driver left open.
+        if (getSystemService(PowerManager::class.java).isInteractive) {
+            kept.edit { putBoolean(OPEN, false).putLong(LEFT, System.currentTimeMillis()) }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        val leftOpen = leftOpen()
+        scope.launch(Dispatchers.Main) { comeBack(leftOpen) }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStart(owner: LifecycleOwner) {
-                onScreen.value = true
-                (pairing.value as? Pairing.Done)?.cab?.hurry()
-            }
+            override fun onStart(owner: LifecycleOwner) = shown()
 
-            override fun onStop(owner: LifecycleOwner) {
-                onScreen.value = false
-            }
+            override fun onStop(owner: LifecycleOwner) = hidden()
         })
         scope.launch(Dispatchers.IO) {
             var wait = 1_000L
@@ -168,6 +214,9 @@ class CabApp : Application() {
 
     private companion object {
         const val DRIVING = "driving"
+        const val OPEN = "open"
+        const val LEFT = "left"
+        const val UPDATING = 15_000L
         val CLOCK_OFF: Duration = Duration.ofMinutes(1)
         val DEVICE_ID = Regex("[A-Za-z0-9-]{1,64}")
     }

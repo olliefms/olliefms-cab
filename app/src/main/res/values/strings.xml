@@ -4,6 +4,8 @@
     <string name="running">Location</string>
     <string name="stopped">Location stopped</string>
     <string name="open_to_send">Open OllieFMS Cab to send location</string>
+    <string name="closed">OllieFMS Cab closed</string>
+    <string name="open_again">Tap to open it again</string>
     <string name="managed_server">Server</string>
     <string name="managed_server_about">The address of your OllieFMS server, or its name on olliefms.com. Whoever pairs the tablet by hand then types only the code.</string>
 </resources>
