@@ -40,11 +40,11 @@ fun TripStop.geo(): String {
 fun TripStop.appointment(now: Instant): String? {
     val from = appointmentStart?.instant()
     val to = appointmentEnd?.instant()
-    return when {
-        from != null && to != null && from != to -> "${clock(from, timezone, now)} to ${clock(to, timezone, now)}"
-        else -> (from ?: to)?.let { clock(it, timezone, now) }
-    }
+    return (from ?: to)?.let { window(it, to, timezone, now) }
 }
+
+internal fun window(from: Instant, to: Instant?, zone: String, now: Instant): String =
+    clock(from, zone, now) + if (to != null && to != from) " to ${clock(to, zone, now)}" else ""
 
 /** The ETA the server has for the stop, while it is still to come. */
 fun TripStop.etaAt(): Instant? = eta?.instant()
@@ -57,12 +57,15 @@ fun TripStop.leftAt(): Instant? = actualDeparture?.instant()
 fun CabState.aboard(short: Boolean = false): String {
     val units = if (self.tablet.trailers) trailers.map { it.unit } else emptyList()
     val names = self.roster.mapNotNull { it.name?.trim()?.ifEmpty { null } }
-        .map { if (short && ' ' in it) "${it.take(it.offsetByCodePoints(0, 1))}. ${it.substringAfter(' ').trim()}" else it }
+        .map { if (short) shortName(it) else it }
     return listOfNotNull(
         self.truck?.unitNumber?.let { "Truck $it" },
         if (units.isEmpty()) null else (if (units.size == 1) "Trailer " else "Trailers ") + units.joinToString(" + "),
     ).plus(names).joinToString(" / ")
 }
+
+/** "D. Harris" */
+fun shortName(name: String): String = if (' ' in name) "${name.take(name.offsetByCodePoints(0, 1))}. ${name.substringAfter(' ').trim()}" else name
 
 /** What to say with no stop ahead. A trip that ends on a waypoint stays open: the office has still to say where next. */
 fun CabState.idle(): String =
@@ -77,10 +80,12 @@ fun summary(state: CabState, now: Instant): Pair<String, String> {
     val truck = state.self.truck?.unitNumber?.let { "Truck $it" } ?: "OllieFMS Cab"
     if (state.removed) return truck to "Not paired"
     state.shut?.let { return truck to it }
-    if (stop == null) return truck to state.idle()
+    val news = state.news(now).firstOrNull()?.title
+    if (stop == null) return truck to (news ?: state.idle())
     val arrived = stop.arrivedAt()
     val eta = state.eta(stop, now, driving = false)
     return stop.place.ifBlank { stop.name } to listOfNotNull(
+        news,
         if (arrived != null) "Arrived ${clock(arrived, stop.timezone, now)}" else eta?.let { "ETA ${clock(it, stop.timezone, now)}" },
         stop.appointment(now)?.let { "Appt $it" },
     ).joinToString(", ")
@@ -96,6 +101,7 @@ fun CabState.told(refused: Refused): String {
         is Action.Hook -> "Hooking ${action.trailer.unit}" to null
         is Action.Drop -> "Dropping ${action.trailer.unit}" to null
         is Action.Hours -> "Hours" to null
+        is Action.Confirm -> "Confirmation" to null
     }
     val at = stopId?.let { id -> trips.firstNotNullOfOrNull { trip -> trip.stops?.firstOrNull { it.id == id } } }
     val why = when {

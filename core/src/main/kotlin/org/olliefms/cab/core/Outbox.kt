@@ -30,6 +30,7 @@ import org.olliefms.sdk.models.CheckCallCreate
 import org.olliefms.sdk.models.HookTrailers
 import org.olliefms.sdk.models.HookTrailersTrailersItem
 import org.olliefms.sdk.models.HosHoursCreate
+import org.olliefms.sdk.models.TripConfirm
 import org.olliefms.sdk.models.TripStopPatch
 
 /** A time as the server takes it: whole seconds, in UTC. It refuses fractions in a stop's times. */
@@ -61,6 +62,11 @@ sealed interface Action {
     @Serializable
     @SerialName("hours")
     data class Hours(val hours: HosHoursCreate) : Action
+
+    /** A driver knows of a trip's changes, up to the [version] they were shown. */
+    @Serializable
+    @SerialName("confirm")
+    data class Confirm(val tripId: String, val driverId: String, val version: Long) : Action
 }
 
 @Serializable
@@ -93,6 +99,8 @@ private val Action.line: String
         is Action.CheckCall -> tripId
         is Action.Hook, is Action.Drop -> "trailers"
         is Action.Hours -> "hours ${hours.driverId}"
+        // Holds up no arrival.
+        is Action.Confirm -> "confirm $tripId"
     }
 
 /**
@@ -256,6 +264,7 @@ class Outbox(
                 if (after != on) api.me.hookTrailers(HookTrailers(after.map { OllieJson.decodeFromJsonElement(HookTrailersTrailersItem.serializer(), it.ref) }, (a as? Action.Drop)?.facilityId), options)
             }
             is Action.Hours -> api.hos.hours.create(a.hours, options)
+            is Action.Confirm -> api.me.confirmTrip(a.tripId, TripConfirm(a.version, a.driverId), RequestOptions(retry = RetryPolicy.NONE))
         }
     }
 

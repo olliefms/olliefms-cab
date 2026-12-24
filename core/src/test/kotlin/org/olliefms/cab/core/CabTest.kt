@@ -81,6 +81,13 @@ class CabTest {
                         tipReads++
                         if (tipsDown) MockResponse().setResponseCode(500) else json("""{"tripId":"t","items":[]}""")
                     }
+                    path == "/v1/me/trip-changes" -> news?.let { json("""{"items":[$it]}""") }.also { reads += "news" } ?: MockResponse().setResponseCode(404)
+                    path.startsWith("/v1/me/trip-changes/") -> {
+                        confirms += path.substringAfterLast('/') + request.body.readUtf8()
+                        if (refusing) MockResponse().setResponseCode(404).setHeader("Content-Type", "application/problem+json")
+                            .setBody("""{"type":"https://olliefms.org/problems/not-found","title":"Not found","status":404}""")
+                        else json("""{"items":[]}""").also { news = "" }
+                    }
                     path == "/v1/me/permit-book" -> json("""{"truck":null,"trailers":[],"drivers":[],"missing":[],"items":[${papers.joinToString { """{"id":"i$it","kind":"permit",
                         "type":"oversize","label":"Oversize","number":"88","issuer":null,"jurisdictions":["TX","OK"],"holder":{"kind":"truck","id":"tr","label":"Truck 1208"},
                         "tripId":null,"validFrom":null,"expiresOn":"2026-12-30","status":"active","documents":[{"id":"$it","type":"permit","pages":2}]}""" }}]}""")
@@ -127,6 +134,10 @@ class CabTest {
     private val pagesRead = java.util.concurrent.CopyOnWriteArrayList<String>()
     private fun equipment() = """{"truck":null,"trailers":[${office.joinToString { """{"id":"id$it","unitNumber":"$it","plate":null,"plateState":null,
         "vin":null,"inspectionDueOn":null,"registrationExpiresOn":null,"outOfService":false,"outOfServiceReason":null,"type":"dry_van"}""" }}]}"""
+    @Volatile private var news: String? = null
+    private val confirms = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private fun changed(version: Int, driver: String = "d") = """{"tripId":"t","tripNumber":"4471","driver":{"id":"$driver","name":"Dale Harris"},"version":$version,
+        "what":"changed","since":"2026-12-23T17:00:00Z","changes":[{"what":"truck","stopId":null,"stopName":null,"stopType":null,"was":null,"now":null}]}"""
     private var versions: String? = null
     @Volatile private var streams = 0
     private val reads = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -168,6 +179,56 @@ class CabTest {
         assertEquals(listOf(true, false, false), s.self.tablet.run { listOf(trip, hours, photos) })
         assertEquals("paused", s.self.tablet.locationOffCharger)
         assertEquals("a", s.now?.current?.id)
+    }
+
+    @Test
+    fun `a trip change is confirmed at once, without signal too, and only up to what was shown`() = runBlocking {
+        news = changed(2) + "," + changed(2, "e")
+        val cab = cab()
+        cab.sync()
+        assertEquals(listOf("d", "e"), cab.state.value.news(time).single().drivers.map { it.id })
+        down = true
+        cab.act(Action.Confirm("t", "d", 2))
+        assertEquals(listOf("e"), cab.state.value.news(time).single().drivers.map { it.id })
+        time += Duration.ofMinutes(1)
+        cab.sync()
+        val again = cab()
+        again.load()
+        assertEquals(listOf("e"), again.state.value.news(time).single().drivers.map { it.id })
+        down = false
+        // Changed once more before the confirmation arrived.
+        again.sync()
+        assertEquals(listOf("""t{"version":2,"driverId":"d"}"""), confirms)
+        assertEquals(0, again.state.value.waiting)
+        news = changed(3)
+        again.sync()
+        assertEquals(3, again.state.value.news(time).single().version)
+    }
+
+    @Test
+    fun `a confirmation the server refuses is not the driver's trouble`() = runBlocking {
+        news = changed(2)
+        val cab = cab()
+        cab.sync()
+        refusing = true
+        cab.act(Action.Confirm("t", "d", 2))
+        time += Duration.ofMinutes(1)
+        cab.sync()
+        assertEquals(1, confirms.size)
+        assertNull(cab.state.value.refused)
+        assertEquals(1, cab.state.value.news(time).size)
+    }
+
+    @Test
+    fun `trip changes are read again only when the trip changed, or after an hour`() = runBlocking {
+        news = ""
+        versions = versions()
+        val cab = cab()
+        repeat(2) { cab.sync() }
+        assertEquals(1, reads.count { it == "news" })
+        time += Duration.ofMinutes(61)
+        cab.sync()
+        assertEquals(2, reads.count { it == "news" })
     }
 
     @Test
@@ -470,6 +531,7 @@ class CabTest {
 
     @Test
     fun `only what the office changed is read again`() = runBlocking {
+        news = ""
         versions = versions()
         val cab = cab()
         suspend fun read(): List<String> {
@@ -478,18 +540,18 @@ class CabTest {
             cab.sync()
             return reads.toList() + List(tipReads) { "tips" }
         }
-        assertEquals(listOf("me", "trips", "equipment", "tips"), read())
-        // However long nothing changes.
-        time = time.plusSeconds(3_600)
+        assertEquals(listOf("me", "trips", "news", "equipment", "tips"), read())
+        // However long nothing changes, but for what stops asking by itself.
+        time = time.plusSeconds(3_599)
         assertEquals(emptyList(), read())
         versions = versions(trip = 2)
         trips = listOf(trip("t", "in_transit", stop("a", 1)))
-        assertEquals(listOf("trips", "tips"), read())
+        assertEquals(listOf("trips", "news", "tips"), read())
         assertEquals(1, cab.state.value.now!!.stops.size)
         // The same place, entered anew: its tips name another stop.
         versions = versions(trip = 3)
         trips = listOf(trip("t", "in_transit", stop("a", 1).copy(id = "a2")))
-        assertEquals(listOf("trips", "tips"), read())
+        assertEquals(listOf("trips", "news", "tips"), read())
         versions = versions(trip = 3, tips = 2)
         assertEquals(listOf("tips"), read())
         versions = versions(trip = 3, tips = 2, crew = 2)

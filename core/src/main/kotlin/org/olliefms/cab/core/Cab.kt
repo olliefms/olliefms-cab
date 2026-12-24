@@ -47,6 +47,7 @@ import org.olliefms.sdk.models.TabletVersions
 import org.olliefms.sdk.models.Trip
 import org.olliefms.sdk.models.TripStop
 import org.olliefms.sdk.models.TripTipsItemsItem
+import org.olliefms.sdk.models.TripToConfirm
 import org.olliefms.sdk.orNull
 import org.olliefms.sdk.positions.FilePositionQueue
 import org.olliefms.sdk.positions.PositionReporter
@@ -73,6 +74,8 @@ data class CabState(
     /** For each seated driver. */
     val hours: List<HoursLeft> = emptyList(),
     val tips: List<TripTipsItemsItem> = emptyList(),
+    /** What changed on the truck's trips, for each driver who has not said they know. */
+    val unconfirmed: List<TripToConfirm> = emptyList(),
     /** The papers to carry; null until read. */
     val book: PermitBook? = null,
     /** Pages of them still to come; not those that could not be had just now. */
@@ -133,6 +136,9 @@ class Cab(
     // The trip and places the tips were last read for, and when.
     private var tipsOf: Pair<String, List<Pair<String, String>>>? = null
     private var tipsAt = Instant.EPOCH
+    // The version the trip changes were last read at, and when.
+    private var newsOf: String? = null
+    private var newsAt = Instant.EPOCH
     // What the permit book was last read for, and when.
     private var bookOf: List<Any?>? = null
     private var bookAt = Instant.EPOCH
@@ -171,12 +177,14 @@ class Cab(
         val hours: List<HoursLeft> = emptyList(),
         val tips: List<TripTipsItemsItem> = emptyList(),
         val book: PermitBook? = null,
+        val unconfirmed: List<TripToConfirm> = emptyList(),
     )
 
     private fun Known.with(action: Action): Known = when (action) {
         is Action.Hook, is Action.Drop -> copy(trailers = trailers.with(action))
         is Action.Hours -> copy(hours = hours.filter { it.driverId != action.hours.driverId } +
             (hours.firstOrNull { it.driverId == action.hours.driverId } ?: HoursLeft(action.hours.driverId.orEmpty(), "")).with(action))
+        is Action.Confirm -> copy(unconfirmed = unconfirmed.without(action))
         else -> copy(trips = trips.with(action))
     }
 
@@ -316,12 +324,14 @@ class Cab(
                     known.hours.takeIf { choices.hours }.orEmpty(),
                     known.tips.takeIf { choices.trip }.orEmpty(),
                     known.book.takeIf { choices.permitBook },
+                    known.unconfirmed.takeIf { choices.trip }.orEmpty(),
                 ),
             )
             // Refused because the server's own geofence had it already: nothing for the driver to do.
             outbox.refused().filter { trips.have(it.queued.action) || it.code == "trip-state" && trips.over(it.queued.action) }.forEach { outbox.dismiss(it.queued.key) }
             show()
             // Each shown as it comes, and asked once: one that is slow or lost holds up nothing already read.
+            if (choices.trip) readNews(versions.trip) else newsOf = null
             if (!choices.trailers) seen = seen.copy(equipment = versions.equipment)
             else if (!same(versions) { it.equipment }) part(null) { client.me.equipment(ONCE).trailers.map(Trailer::of) }?.let {
                 save(known.copy(trailers = it))
@@ -358,6 +368,16 @@ class Cab(
     private inline fun same(versions: TabletVersions, part: (TabletVersions) -> String?): Boolean = part(versions).let { it != null && it == part(seen) }
 
     private suspend fun ownTrips() = client.trips.list(status = listOf("dispatched", "in_transit")).items
+
+    // Now and then with nothing new too: a trip that ended stops asking after some days.
+    private suspend fun readNews(version: String?) {
+        if (version != null && version == newsOf && Duration.between(newsAt, now()).abs() < NEWS_LAST) return
+        val read = part(null) { client.me.tripChanges(ONCE).items } ?: return
+        save(known.copy(unconfirmed = read))
+        newsOf = version
+        newsAt = now()
+        show()
+    }
 
     // They change seldom: read again for another trip or other stops, and now and then when the server does not say of a new hazard.
     private suspend fun readTips(trip: TripNow?, told: Boolean) {
@@ -483,6 +503,7 @@ class Cab(
                 trailers = waiting.fold(known.trailers) { on, queued -> on.with(queued.action) },
                 hours = known.hours.crew(known.self, waiting),
                 tips = known.tips,
+                unconfirmed = waiting.fold(known.unconfirmed) { news, queued -> news.without(queued.action) },
                 book = known.book,
                 papersMissing = missing().size,
                 logo = known.self.brand?.logo?.let(logos::file),
@@ -507,6 +528,7 @@ class Cab(
 
 private val NO_RETRY = RequestOptions(retry = RetryPolicy.NONE)
 private val TIPS_LAST: Duration = Duration.ofMinutes(5)
+private val NEWS_LAST: Duration = Duration.ofHours(1)
 // Less than the usual turn, so that one a little early does not put it off for another.
 private val HEALTH_LAST: Duration = Duration.ofMinutes(4)
 private val BOOK_LAST: Duration = Duration.ofMinutes(15)
@@ -519,7 +541,7 @@ private fun List<Trip>.with(action: Action): List<Trip> = when (action) {
     is Action.Arrive -> stop(action.tripId, action.stopId) { it.copy(actualArrival = action.at) }
     is Action.Depart -> stop(action.tripId, action.stopId) { it.copy(actualArrival = it.actualArrival ?: action.at, actualDeparture = action.at) }
     is Action.CheckCall -> action.call.eta.orNull()?.let { eta -> stop(action.tripId, action.call.tripStopId.orNull()) { it.copy(eta = eta) } } ?: this
-    is Action.Hook, is Action.Drop, is Action.Hours -> this
+    is Action.Hook, is Action.Drop, is Action.Hours, is Action.Confirm -> this
 }
 
 private fun List<Trip>.have(action: Action): Boolean {
@@ -528,6 +550,8 @@ private fun List<Trip>.have(action: Action): Boolean {
         is Action.Arrive -> find(action.tripId, action.stopId)?.actualArrival != null
         is Action.Depart -> find(action.tripId, action.stopId)?.actualDeparture != null
         is Action.CheckCall, is Action.Hook, is Action.Drop, is Action.Hours -> false
+        // What still waits is asked again by itself, and the driver can do nothing about the rest.
+        is Action.Confirm -> true
     }
 }
 
@@ -535,8 +559,12 @@ private fun List<Trip>.have(action: Action): Boolean {
 private fun List<Trip>.over(action: Action): Boolean = when (action) {
     is Action.Arrive -> none { it.id == action.tripId }
     is Action.Depart -> none { it.id == action.tripId }
-    is Action.CheckCall, is Action.Hook, is Action.Drop, is Action.Hours -> false
+    is Action.CheckCall, is Action.Hook, is Action.Drop, is Action.Hours, is Action.Confirm -> false
 }
+
+private fun List<TripToConfirm>.without(action: Action): List<TripToConfirm> =
+    if (action !is Action.Confirm) this
+    else filterNot { it.tripId == action.tripId && it.driver.id == action.driverId && it.version <= action.version }
 
 private fun List<Trip>.stop(tripId: String, stopId: String?, change: (TripStop) -> TripStop): List<Trip> = map { trip ->
     if (trip.id != tripId) trip else trip.copy(stops = trip.stops?.map { if (it.id == stopId) change(it) else it })

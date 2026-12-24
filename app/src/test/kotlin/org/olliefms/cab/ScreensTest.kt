@@ -73,6 +73,10 @@ import org.olliefms.sdk.models.PermitBookItemsItemHolder
 import org.olliefms.sdk.models.PermitBookMissingItem
 import org.olliefms.sdk.models.PermitBookMissingItemHolder
 import org.olliefms.sdk.models.Trip
+import org.olliefms.sdk.models.TripChange
+import org.olliefms.sdk.models.TripChangeValue
+import org.olliefms.sdk.models.TripToConfirm
+import org.olliefms.sdk.models.TripToConfirmDriver
 import org.olliefms.sdk.models.TripStop
 import org.olliefms.sdk.models.TripStopFacility
 import org.olliefms.sdk.models.TripStopFacilityAddress
@@ -723,6 +727,48 @@ class ScreensTest {
         show { AboutScreen({ did += it }, {}) }
         picture("about-split")
     }
+
+    private fun news(team: Boolean = false): CabState {
+        fun text(text: String?) = TripChangeValue(text, null, null, null, null)
+        fun time(start: String) = TripChangeValue(null, start, null, "America/Chicago", "appointment")
+        val changes = listOf(
+            TripChange("appointment", "2", "Halden Paper", "delivery", time("2026-12-23T15:30:00-06:00"), time("2026-12-24T08:00:00-06:00")),
+            TripChange("reference", "2", "Halden Paper", "delivery", text("88123"), text("88199")),
+            TripChange("stop_added", "5", "Bluff City Fuel", "fuel", null, TripChangeValue("West Memphis, AR", null, null, "America/Chicago", null)),
+            TripChange("trip_notes", null, null, null, null, text("Use the north gate. The south gate is closed until Friday for paving, and trucks are turned around there.")),
+        )
+        return state().copy(unconfirmed = listOf("Dale Harris", "Ana Ruiz").take(if (team) 2 else 1).map { TripToConfirm("t", "4471", TripToConfirmDriver(it, it), 3, "changed", "2026-12-23T17:00:00Z", changes) })
+    }
+
+    private fun changed(name: String, team: Boolean, button: String) {
+        show { StoppedScreen(news(team), now, doing) }
+        picture("$name-bar")
+        compose.onNodeWithText("Trip 4471 changed").assertExists()
+        compose.onNodeWithText("See").performClick()
+        // Too soon to have been read.
+        compose.onNodeWithText(button).performClick()
+        assertEquals(0, did.size)
+        picture(name)
+        SystemClock.sleep(1_000)
+        compose.onNodeWithText(button).performClick()
+        assertEquals(listOf<Any>(Action.Confirm("t", if (team) "Ana Ruiz" else "Dale Harris", 3)), did.toList())
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("See").assertExists()
+    }
+
+    @Test
+    fun `a changed trip is read and confirmed`() = changed("news", false, "Got it")
+
+    @Test
+    fun `each driver of a team confirms a changed trip`() = changed("news-team", true, "Got it, A. Ruiz")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `a changed trip is confirmed in a narrow pane`() = changed("news-split", false, "Got it")
+
+    @Test
+    @Config(qualifiers = SHORT)
+    fun `a team confirms a changed trip in a small pane`() = changed("news-short", true, "Got it, A. Ruiz")
 
     // Twelve stops, with the fifth the next.
     private fun twelve() = state().let { s ->
