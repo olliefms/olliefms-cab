@@ -156,7 +156,8 @@ adb shell input keyevent KEYCODE_HOME
 # The service has to have run for a moment, to have set the alarm.
 sleep 10
 adb logcat -c
-adb shell am stopservice -n $CAB/.CabService
+# Which says 255 when it did stop one.
+adb shell am stopservice -n $CAB/.CabService || true
 # It may be gone already. What starts it again below shows that it was.
 adb shell "kill -9 \$(pidof $CAB)" || true
 sleep 3
