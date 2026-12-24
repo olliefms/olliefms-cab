@@ -25,8 +25,6 @@ data class HoursLeft(
     val readAt: String? = null,
     /** Carried on since they were entered by what the truck was seen to do. Null when saved by a version that did not know. */
     val estimated: Boolean? = null,
-    /** A long time parked was taken for a rest, which only the driver can say. */
-    val restGuessed: Boolean = false,
 ) {
     /** Whether the figures still hold. Without signal they stop counting down. */
     fun fresh(now: Instant): Boolean =
@@ -51,7 +49,7 @@ internal fun HosAvailable.left(at: Instant, behind: Boolean): HoursLeft {
     return HoursLeft(
         driver.id, driver.name, now?.driveMinutes, now?.windowMinutes, now?.cycleMinutes,
         entered?.status.takeIf { stands }, entered?.asOf, entered?.restingSince.takeIf { stands }, at.stamp(),
-        estimate != null, estimate?.rests?.isNotEmpty() == true,
+        estimate != null,
     )
 }
 
@@ -97,6 +95,6 @@ internal fun List<HoursLeft>.crew(self: TabletSelf, waiting: List<Queued>): List
 internal fun HoursLeft.with(entered: Action.Hours): HoursLeft = entered.hours.let {
     copy(
         drive = it.driveMinutes, shift = it.windowMinutes, cycle = it.cycleMinutes, status = it.status,
-        asOf = it.asOf, restingSince = it.restingSince.orNull(), readAt = it.asOf, estimated = false, restGuessed = false,
+        asOf = it.asOf, restingSince = it.restingSince.orNull(), readAt = it.asOf, estimated = false,
     )
 }
