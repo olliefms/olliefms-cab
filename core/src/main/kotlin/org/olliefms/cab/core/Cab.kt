@@ -337,7 +337,7 @@ class Cab(
                 save(known.copy(trailers = it))
                 seen = seen.copy(equipment = versions.equipment)
             }
-            if (choices.hours) save(known.copy(hours = part(known.hours) { client.hos.available(options = ONCE).items.map { it.left(now()) } }))
+            if (choices.hours) save(known.copy(hours = part(known.hours) { client.hos.available(options = ONCE).items.map { it.left(now(), behind()) } }))
             if (versions.tips != null && !same(versions) { it.tips }) tipsOf = null
             seen = seen.copy(tips = versions.tips)
             if (choices.trip) readTips(TripNow.of(trips), versions.tips != null) else tipsOf = null
@@ -410,6 +410,13 @@ class Cab(
     }
 
     private fun missing(): List<PaperPage> = known.book?.pages().orEmpty().filter { papers.wants(it.name) }
+
+    // Whether positions wait that should have gone by now, as after a stretch without signal.
+    private suspend fun behind(): Boolean = try {
+        points.peek(1).firstOrNull()?.recordedAt?.instant()?.let { Duration.between(it, now()) > BEHIND } == true
+    } catch (_: IOException) {
+        true
+    }
 
     // Never stops the rest: the next turn is a minute or five away.
     private suspend fun sendHealth() {
@@ -532,6 +539,7 @@ private val NEWS_LAST: Duration = Duration.ofHours(1)
 private val ENDS_LAST: Duration = Duration.ofMinutes(5)
 // Less than the usual turn, so that one a little early does not put it off for another.
 private val HEALTH_LAST: Duration = Duration.ofMinutes(4)
+private val BEHIND: Duration = Duration.ofMinutes(2)
 private val BOOK_LAST: Duration = Duration.ofMinutes(15)
 
 private val NOTHING = TabletVersions(null, null, null, null, null, null)

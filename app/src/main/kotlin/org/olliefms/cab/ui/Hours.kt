@@ -52,15 +52,17 @@ internal fun HoursPage(state: CabState, now: Instant, doing: Doing) {
     val who = state.hours.firstOrNull { it.driverId == picked } ?: state.hours.firstOrNull()
     if (who == null) return Words("No driver in this truck", if (narrow) 42 else 56, lines = 3)
     val live = who.fresh(now)
+    // A rest nobody spoke of is shown, but only the driver's own figures are saved as said.
+    val sure = live && !who.restGuessed
     // Only what the driver set: the rest stays as the server counts it down.
     var saved by rememberSaveable { mutableStateOf<Edit?>(null) }
     // Set and left there, or for another driver, they are not this driver's hours of the moment.
     val edit = saved?.takeIf { it.driverId == who.driverId && Duration.between(Instant.ofEpochMilli(it.at), now).abs() < HoursLeft.LASTS } ?: Edit(who.driverId)
     val set: (Edit) -> Unit = { saved = it.copy(at = doing.now().toEpochMilli()) }
     val status = edit.status ?: who.status.takeIf { live }
-    val drive = edit.drive ?: who.drive.takeIf { live }
-    val shift = edit.shift ?: who.shift.takeIf { live }
-    val cycle = edit.cycle ?: who.cycle.takeIf { live }
+    val drive = edit.drive ?: who.drive.takeIf { sure }
+    val shift = edit.shift ?: who.shift.takeIf { sure }
+    val cycle = edit.cycle ?: who.cycle.takeIf { sure }
     val once = rememberOnce()
     Column(Modifier.fillMaxSize(), Arrangement.spacedBy(14.dp)) {
         Rest(14.dp) {
@@ -69,15 +71,16 @@ internal fun HoursPage(state: CabState, now: Instant, doing: Doing) {
             val since = when {
                 who.asOf == null -> "not entered"
                 who.drive == null -> "out of date"
-                live && who.estimated -> "estimated from the truck's location"
+                live && who.restGuessed -> "time parked counted as rest"
+                live && who.estimated == true -> "estimated from the truck's location"
                 live -> who.asOf?.let(at)?.let { "entered $it" }
                 else -> who.readAt?.let(at)?.let { "last known $it" }
             }
-            Words(listOfNotNull("Planning only", since).joinToString(", "), 24, color = if (live) p.dim else p.warn, weight = FontWeight.Bold)
+            Words(listOfNotNull("Planning only", since).joinToString(", "), 24, color = if (sure) p.dim else p.warn, weight = FontWeight.Bold, lines = 2)
             Choices(STATUSES, status, if (narrow) 2 else 4, if (narrow) 60.dp else 72.dp) { set(edit.copy(status = it)) }
-            Left("Drive left", edit.drive, who.drive, live, HoursLeft.DRIVE) { set(edit.copy(drive = it)) }
-            Left("Shift left", edit.shift, who.shift, live, HoursLeft.SHIFT) { set(edit.copy(shift = it)) }
-            Left("Cycle left", edit.cycle, who.cycle, live, HoursLeft.CYCLE) { set(edit.copy(cycle = it)) }
+            Left("Drive left", edit.drive, who.drive, sure, HoursLeft.DRIVE) { set(edit.copy(drive = it)) }
+            Left("Shift left", edit.shift, who.shift, sure, HoursLeft.SHIFT) { set(edit.copy(shift = it)) }
+            Left("Cycle left", edit.cycle, who.cycle, sure, HoursLeft.CYCLE) { set(edit.copy(cycle = it)) }
         }
         val hours = if (edit.at == 0L || status == null || drive == null || shift == null || cycle == null) null
         else ({ who.enter(status, drive, shift, cycle, doing.now()) })

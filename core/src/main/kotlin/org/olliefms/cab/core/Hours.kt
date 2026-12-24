@@ -23,8 +23,10 @@ data class HoursLeft(
     val restingSince: String? = null,
     /** When they were as given here: the server works out what is left each time it is asked. */
     val readAt: String? = null,
-    /** Carried on since they were entered by what the truck was seen to do, which nobody has confirmed. */
-    val estimated: Boolean = false,
+    /** Carried on since they were entered by what the truck was seen to do. Null when saved by a version that did not know. */
+    val estimated: Boolean? = null,
+    /** A long time parked was taken for a rest, which only the driver can say. */
+    val restGuessed: Boolean = false,
 ) {
     /** Whether the figures still hold. Without signal they stop counting down. */
     fun fresh(now: Instant): Boolean =
@@ -38,12 +40,22 @@ data class HoursLeft(
     }
 }
 
-// With an estimate the driver has worked since the entry, or may have: its duty status and rest are over, and
-// saved again they would hide that work.
-internal fun HosAvailable.left(at: Instant) = HoursLeft(
-    driver.id, driver.name, now?.driveMinutes, now?.windowMinutes, now?.cycleMinutes,
-    entered?.status.takeIf { estimate == null }, entered?.asOf, entered?.restingSince.takeIf { estimate == null }, at.stamp(), estimate != null,
-)
+/** [behind]: the server has yet to hear where the truck was lately. */
+internal fun HosAvailable.left(at: Instant, behind: Boolean): HoursLeft {
+    // Once the driver has worked since the entry, or may have, its duty status and rest are over. Saved again, they
+    // would hide that work. A rest never takes driving time or cycle, so where those went down it ended.
+    val stands = estimate == null && !(
+        entered?.status in RESTS &&
+            (behind || now != null && entered != null && (now!!.driveMinutes < entered!!.driveMinutes || now!!.cycleMinutes < entered!!.cycleMinutes))
+        )
+    return HoursLeft(
+        driver.id, driver.name, now?.driveMinutes, now?.windowMinutes, now?.cycleMinutes,
+        entered?.status.takeIf { stands }, entered?.asOf, entered?.restingSince.takeIf { stands }, at.stamp(),
+        estimate != null, estimate?.rests?.isNotEmpty() == true,
+    )
+}
+
+private val RESTS = setOf("off_duty", "sleeper")
 
 /** The driver's hours as they are [at] this moment. */
 fun HoursLeft.enter(status: String, drive: Long, shift: Long, cycle: Long, at: Instant): Action.Hours {
@@ -61,7 +73,8 @@ fun HoursLeft.enter(status: String, drive: Long, shift: Long, cycle: Long, at: I
 // unlawful, so any doubt starts a new one. At rest the shift still runs down, but driving time and the cycle don't.
 // From off duty to the sleeper is a new one, since the server takes all of a sleeper rest to be in the berth.
 private fun HoursLeft.stillResting(status: String, drive: Long, shift: Long, cycle: Long, at: Instant): Boolean {
-    if (!(this.status == "off_duty" && status == "off_duty" || this.status == "sleeper" && status in setOf("off_duty", "sleeper"))) return false
+    if (!(this.status == "off_duty" && status == "off_duty" || this.status == "sleeper" && status in RESTS)) return false
+    if (estimated == null) return false
     val read = readAt?.instant() ?: return false
     if (this.drive == null || this.shift == null || this.cycle == null) return false
     if (shift < this.shift - Duration.between(read, at).toMinutes() - ROUNDING) return false
@@ -84,6 +97,6 @@ internal fun List<HoursLeft>.crew(self: TabletSelf, waiting: List<Queued>): List
 internal fun HoursLeft.with(entered: Action.Hours): HoursLeft = entered.hours.let {
     copy(
         drive = it.driveMinutes, shift = it.windowMinutes, cycle = it.cycleMinutes, status = it.status,
-        asOf = it.asOf, restingSince = it.restingSince.orNull(), readAt = it.asOf, estimated = false,
+        asOf = it.asOf, restingSince = it.restingSince.orNull(), readAt = it.asOf, estimated = false, restGuessed = false,
     )
 }
