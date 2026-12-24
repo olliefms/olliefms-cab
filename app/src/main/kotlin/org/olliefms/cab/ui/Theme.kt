@@ -53,7 +53,8 @@ data class Palette(
     val onNav: Color = ink,
     val navOn: Color = ink,
     val onNavOn: Color = back,
-    val navGood: Color = good,
+    /** Location and signal as they should be: green only where the company has no colours of its own. */
+    val navFine: Color = good,
     val navWarn: Color = warn,
 )
 
@@ -70,16 +71,16 @@ val Day = Palette(
 /** [day]'s colours or night's as the [brand] has them. A server from before the palettes gives a main colour alone. */
 internal fun palette(day: Boolean, brand: TabletSelf.Brand?): Palette {
     val own = if (day) Day else Night
-    companyColors(brand?.palette, day, own.good.rgb, own.warn.rgb, Night.good.rgb, Night.warn.rgb)?.let {
+    companyColors(brand?.palette, day, own.good.rgb, own.warn.rgb, Night.warn.rgb)?.let {
         return Palette(
             back = solid(it.background), card = solid(it.surface), ink = solid(it.text), dim = solid(it.textMuted), line = solid(it.border),
             go = solid(it.button), onGo = solid(it.onButton), good = own.good, warn = own.warn, mark = solid(it.accent), edge = solid(it.control),
             nav = solid(it.nav), onNav = solid(it.onNav), navOn = solid(it.navActive), onNavOn = solid(it.onNavActive),
-            navGood = Night.good, navWarn = Night.warn,
+            navFine = solid(it.onNav), navWarn = Night.warn,
         )
     }
     val main = mainColor(brand?.mainColor, own.card.rgb) ?: return own
-    return own.copy(go = solid(main.back), onGo = solid(main.ink), mark = solid(main.back))
+    return own.copy(go = solid(main.back), onGo = solid(main.ink), mark = solid(main.back), navFine = own.ink)
 }
 
 private val Color.rgb get() = toArgb() and 0xFFFFFF

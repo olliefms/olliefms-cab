@@ -752,7 +752,7 @@ class CabTest {
     fun `a company's palette is used whole, or not at all`() {
         val samples = Json.decodeFromString<Map<String, Map<String, JsonElement>>>(javaClass.getResource("/company-colors.json")!!.readText())
         fun colors(palette: TabletSelf.Palette, day: Boolean) =
-            if (day) companyColors(palette, true, 0x0E5A47, 0x754800, 0x7FE0C0, 0xFFD48A) else companyColors(palette, false, 0x7FE0C0, 0xFFD48A, 0x7FE0C0, 0xFFD48A)
+            if (day) companyColors(palette, true, 0x0E5A47, 0x754800, 0xFFD48A) else companyColors(palette, false, 0x7FE0C0, 0xFFD48A, 0xFFD48A)
         val all = samples.mapValues { Json.decodeFromJsonElement(TabletSelf.Palette.serializer(), it.value.getValue("palette")) }
         for ((name, palette) in all) for (day in listOf(true, false)) assertNotNull(colors(palette, day), "$name, day $day")
         val red = all.getValue("red")
@@ -762,7 +762,7 @@ class CabTest {
         val bad = listOf("nav" to null, "text" to "red", "textMuted" to "#a0a0a0", "background" to "#202020", "nav" to "#8090b0", "onButton" to "#d02030", "control" to "#f2ebea", "border" to "#fcf9f9", "navActive" to "#1d2f66")
         for ((name, to) in bad) assertNull(colors(changed(name, to), true), "$name $to")
         assertNotNull(colors(changed("nav", null), false))
-        assertNull(companyColors(null, true, 0, 0, 0, 0))
+        assertNull(companyColors(null, true, 0, 0, 0))
     }
 
     @Test
@@ -784,7 +784,7 @@ class CabTest {
             next.sync()
             assertEquals("12", next.state.value.self.truck?.unitNumber, odd)
             assertEquals("#1f6f43", next.state.value.self.brand?.mainColor, odd)
-            assertNull(companyColors(next.state.value.self.brand?.palette, true, 0, 0, 0, 0), odd)
+            assertNull(companyColors(next.state.value.self.brand?.palette, true, 0, 0, 0), odd)
         }
     }
 

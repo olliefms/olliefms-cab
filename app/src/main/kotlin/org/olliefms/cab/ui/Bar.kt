@@ -35,7 +35,7 @@ private fun standing(state: CabState, truck: Truck) = LocalPalette.current.let {
         truck.paused -> "Location paused" to p.navWarn
         state.shut != null -> (if (state.waiting > 0) "${state.shut}, ${state.waiting} to send" else state.shut.orEmpty()) to p.navWarn
         !state.online -> (if (state.waiting > 0) "No signal, ${state.waiting} to send" else "No signal") to p.navWarn
-        else -> "Location on" to p.navGood
+        else -> "Location on" to p.navFine
     }
 }
 
@@ -64,7 +64,8 @@ fun Bar(state: CabState, truck: Truck, now: Instant, about: (() -> Unit)? = null
     Row(Modifier.fillMaxWidth().height(64.dp).background(p.nav).then(tap).padding(horizontal = 28.dp), Arrangement.spacedBy(28.dp), Alignment.CenterVertically) {
         state.logo?.let { Logo(it, state.self.brand?.name.orEmpty()) }
         Fit(aboard, 22, Modifier.weight(1f))
-        Words(text, 22, color = color, weight = FontWeight.SemiBold)
+        // What is wrong stands out by more than its colour.
+        Words(text, 22, color = color, weight = if (color == p.navWarn) FontWeight.ExtraBold else FontWeight.SemiBold)
         Words(clock(now, ZoneId.systemDefault().id, now), 26, color = p.onNav)
     }
     Box(Modifier.fillMaxWidth().height(2.dp).background(p.line))

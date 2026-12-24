@@ -199,13 +199,13 @@ class ScreensTest {
     }
 
     // What a page of its own shows, below the top line.
-    private fun painted(name: String, company: String, day: Boolean, driving: Boolean = false, mark: Int = -1) {
+    private fun painted(name: String, company: String, day: Boolean, driving: Boolean = false, mark: Int = -1, on: Boolean = true) {
         val brand = painted(company)
         val s = state().let { it.copy(self = it.self.copy(brand = brand), logo = logo(name, mark)) }
         compose.setContent {
             CabTheme(day, brand) {
                 Column {
-                    Bar(s, Truck(located = true, on = true, driving = driving), now)
+                    Bar(s, Truck(located = on, on = on, driving = driving), now)
                     if (driving) DrivingScreen(s, now) else StoppedScreen(s, now, doing)
                 }
             }
@@ -224,7 +224,9 @@ class ScreensTest {
             listOf(0xFFFCF9F9, 0xFFD3202F, 0xFFFFFFFF, 0xFF1D2F66, 0xFFFFFFFF, 0xFF1D2F66).map(::Color),
             listOf(red.back, red.go, red.navOn, red.nav, red.onNav, red.onNavOn),
         )
-        assertEquals(listOf(Day.good, Day.warn, Night.good, Night.warn), listOf(red.good, red.warn, red.navGood, red.navWarn))
+        assertEquals(listOf(Day.good, Day.warn, red.onNav, Night.warn), listOf(red.good, red.warn, red.navFine, red.navWarn))
+        // "Location on" is green only as the app's own.
+        assertEquals(listOf(Day.good, Night.good), listOf(Day.navFine, Night.navFine))
         // One that cannot be used leaves the main colour, as from a server without palettes.
         val main = TabletSelf.Brand("Ridgeway Freight", "#1f3f8f")
         assertEquals(palette(true, main), palette(true, main.copy(palette = TabletSelf.Palette())))
@@ -236,6 +238,9 @@ class ScreensTest {
 
     @Test
     fun `red and navy at night`() = painted("red-night", "red", false)
+
+    @Test
+    fun `red and navy without location`() = painted("red-off-day", "red", true, on = false)
 
     @Test
     fun `yellow by day`() = painted("yellow-day", "yellow", true)

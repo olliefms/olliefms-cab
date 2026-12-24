@@ -27,10 +27,10 @@ data class CompanyColors(
 
 /**
  * The company's colours by [day] or at night, worked out by the server for a screen read at arm's length.
- * Null without them, and when any is missing or could not be read: [good] and [warn], the app's own on the page and,
- * at night's, on the menu, are measured too.
+ * Null without them, and when any is missing or could not be read: the app's own [good] and [warn] on the page,
+ * and [navWarn] on the menu, are measured too.
  */
-fun companyColors(palette: TabletSelf.Palette?, day: Boolean, good: Int, warn: Int, navGood: Int, navWarn: Int): CompanyColors? {
+fun companyColors(palette: TabletSelf.Palette?, day: Boolean, good: Int, warn: Int, navWarn: Int): CompanyColors? {
     val named = palette?.tablet?.let { if (day) it.light else it.dark } ?: return null
     fun of(name: String) = named[name]?.let(HEX::matchEntire)?.groupValues?.get(1)?.toInt(16)
     val c = CompanyColors(
@@ -44,7 +44,7 @@ fun companyColors(palette: TabletSelf.Palette?, day: Boolean, good: Int, warn: I
         contrast(c.text, ground) >= 12 && listOf(c.textMuted, good, warn).all { contrast(it, ground) >= 6 } &&
             listOf(c.accent, c.control).all { contrast(it, ground) >= CLEAR } && contrast(c.border, ground) >= 1.5 && contrast(c.button, ground) >= 1.25
     } && contrast(c.navActive, c.nav) >= CLEAR && contrast(c.onButton, c.button) >= 4.5 && contrast(c.onNav, c.nav) >= 7 && contrast(c.onNavActive, c.navActive) >= 7 &&
-        listOf(navGood, navWarn).all { contrast(it, c.nav) >= 4.5 }
+        contrast(navWarn, c.nav) >= 4.5
     // Night stays dark, and day light enough for the sun.
     val lit = if (day) light(c.background) >= 0.9 && light(c.surface) >= 0.75 else light(c.background) <= 0.01 && light(c.surface) <= 0.025 && light(c.nav) <= 0.025
     return c.takeIf { reads && lit }
