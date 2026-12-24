@@ -147,6 +147,9 @@ done
 
 say "Ended with nobody told, as when an update's message is lost"
 adb root || true
+# The connection drops a moment after this, not at once.
+sleep 5
+adb wait-for-device
 for _ in $(seq 15); do [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" = 0 ] && break; sleep 2; done
 [ "$(adb shell id -u | tr -d '\r')" = 0 ] || fail "only root can end it, and this virtual tablet has none"
 adb shell input keyevent KEYCODE_HOME
@@ -154,7 +157,8 @@ adb shell input keyevent KEYCODE_HOME
 sleep 10
 adb logcat -c
 adb shell am stopservice -n $CAB/.CabService
-adb shell kill -9 "$(adb shell pidof $CAB | tr -d '\r')"
+# It may be gone already. What starts it again below shows that it was.
+adb shell "kill -9 \$(pidof $CAB)" || true
 sleep 3
 if running; then fail "it was not ended, so this proves nothing"; fi
 arrives 120 || fail "nothing started location again"
