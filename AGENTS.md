@@ -17,7 +17,8 @@ The design record, with the reasons, is https://claude.ai/artifact/RSjKocoLeyRxF
   - `Cab.kt`: a paired tablet, tying these together with the server and what is saved on disk.
     A sync asks for the server's versions first and reads only what differs; `listen` makes one happen at once.
   - `Way.kt`: miles left and the live ETA. The driving time is the router's, or a rule of thumb without one. The server's plan gives only the breaks and rests; the time counts from the last position.
-  - `Brand.kt`: the company's own colour, moved until it can be seen by night and by day.
+  - `Brand.kt`: the company's colours as the server works them out for these screens, measured before they are used. From an
+    older server, its main colour alone, moved until it can be seen by night and by day.
   - `Tablet.kt`: the company's choices, and calls the SDK does not have yet.
   - `Outbox.kt`: keeps what the driver did until the server has it.
 - `app/`: the Android app.

@@ -149,14 +149,14 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: (@Composa
     // The page stands in one place whatever the width, so turning the tablet loses nothing typed or opened.
     Row(Modifier.fillMaxSize()) {
         if (!narrow && tabs.size > 1) {
-            Column(Modifier.width(208.dp).padding(horizontal = 12.dp, vertical = 14.dp), Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.width(208.dp).fillMaxHeight().background(p.nav).padding(horizontal = 12.dp, vertical = 14.dp), Arrangement.spacedBy(8.dp)) {
                 tabs.forEach {
                     val on = it == tab
                     Box(
-                        Modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(12.dp)).background(if (on) p.ink else p.back)
+                        Modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(12.dp)).background(if (on) p.navOn else p.nav)
                             .selectable(on, role = Role.Tab) { pick(it) }.padding(horizontal = 18.dp),
                         Alignment.CenterStart,
-                    ) { Label(it.label, 26, if (on) p.back else p.ink, FontWeight.Bold) }
+                    ) { Label(it.label, 26, if (on) p.onNavOn else p.onNav, FontWeight.Bold) }
                 }
             }
             Box(Modifier.width(2.dp).fillMaxHeight().background(p.line))
@@ -314,12 +314,12 @@ private fun Mark(standing: Standing, modifier: Modifier) {
                 drawLine(p.dim, Offset(size.width * 0.08f, size.height * 0.52f), turn, wide, StrokeCap.Round)
                 drawLine(p.dim, turn, Offset(size.width * 0.92f, size.height * 0.2f), wide, StrokeCap.Round)
             }
-            Standing.CURRENT -> drawCircle(p.go)
+            Standing.CURRENT -> drawCircle(p.mark)
             Standing.NEXT -> {
                 val tip = Offset(size.width * 0.94f, size.height / 2)
-                drawLine(p.go, Offset(size.width * 0.08f, size.height / 2), tip, wide, StrokeCap.Round)
-                drawLine(p.go, Offset(size.width * 0.58f, size.height * 0.16f), tip, wide, StrokeCap.Round)
-                drawLine(p.go, Offset(size.width * 0.58f, size.height * 0.84f), tip, wide, StrokeCap.Round)
+                drawLine(p.mark, Offset(size.width * 0.08f, size.height / 2), tip, wide, StrokeCap.Round)
+                drawLine(p.mark, Offset(size.width * 0.58f, size.height * 0.16f), tip, wide, StrokeCap.Round)
+                drawLine(p.mark, Offset(size.width * 0.58f, size.height * 0.84f), tip, wide, StrokeCap.Round)
             }
             Standing.FUTURE -> drawCircle(p.dim, size.minDimension / 2 - wide / 2, style = Stroke(wide))
         }

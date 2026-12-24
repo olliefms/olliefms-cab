@@ -52,9 +52,16 @@ data class TabletSelf(
 
     /** The company. Its logo is a path on the server, another one when the logo changes. */
     @Serializable
-    data class Brand(val name: String, val mainColor: String? = null, val logoUrl: String? = null) {
+    data class Brand(val name: String, val mainColor: String? = null, val logoUrl: String? = null, val palette: Palette? = null) {
         internal val logo: String? get() = logoUrl?.takeIf { it.startsWith("/") }?.substringAfterLast('/')
     }
+
+    /** The company's colours, by the server's names for them: a set of its own for these screens. See [companyColors]. */
+    @Serializable
+    data class Palette(val tablet: Shades? = null)
+
+    @Serializable
+    data class Shades(val light: Map<String, String> = emptyMap(), val dark: Map<String, String> = emptyMap())
 }
 
 /** What pairing gives, once: the tablet's own sign-in. */

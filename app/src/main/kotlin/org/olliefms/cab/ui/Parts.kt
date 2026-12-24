@@ -89,7 +89,7 @@ fun Press(
     }
     Box(
         modifier.height(height).clip(shape).background(back)
-            .then(if (main || chosen == true) Modifier else Modifier.border(BorderStroke(2.dp, p.line), shape))
+            .then(if (main || chosen == true) Modifier else Modifier.border(BorderStroke(2.dp, p.edge), shape))
             .then(
                 if (chosen == null) Modifier.clickable(enabled, role = Role.Button, onClick = onClick)
                 else Modifier.selectable(chosen, enabled, Role.RadioButton, onClick = onClick),
@@ -146,7 +146,7 @@ fun Entry(label: String, value: String, keyboard: KeyboardType, change: (String)
             Modifier.fillMaxWidth().semantics { contentDescription = label },
             textStyle = LocalTextStyle.current.copy(fontSize = 34.sp),
             singleLine = true,
-            cursorBrush = SolidColor(p.go),
+            cursorBrush = SolidColor(p.mark),
             keyboardOptions = KeyboardOptions(
                 capitalization = if (keyboard == KeyboardType.Uri) KeyboardCapitalization.None else KeyboardCapitalization.Characters,
                 autoCorrectEnabled = false, keyboardType = keyboard, imeAction = ImeAction.Next,

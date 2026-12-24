@@ -61,7 +61,7 @@ fun PairScreen(busy: Boolean, problem: String?, camera: (@Composable (Modifier) 
         Press("About", about, Modifier.fillMaxWidth(), 60.dp, 24)
         if (problem != null) Words(problem, 26, color = p.warn, weight = FontWeight.Bold, lines = 3)
     }
-    val frame = Modifier.clip(RoundedCornerShape(20.dp)).background(p.card).border(4.dp, p.go, RoundedCornerShape(20.dp))
+    val frame = Modifier.clip(RoundedCornerShape(20.dp)).background(p.card).border(4.dp, p.mark, RoundedCornerShape(20.dp))
     if (narrow || byHand || camera == null) {
         Column(
             Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(if (narrow) 26.dp else 64.dp),

@@ -8,6 +8,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -695,6 +698,23 @@ class CabTest {
         val red = mainColor("#7a1020", night)!!.back
         assertTrue(red shr 16 > 3 * (red and 0xFF), red.toString(16))
         assertEquals(listOf(null, null, null), listOf(null, "green", "#fff").map { mainColor(it, night) })
+    }
+
+    @Test
+    fun `a company's palette is used whole, or not at all`() {
+        val samples = Json.decodeFromString<Map<String, Map<String, JsonElement>>>(javaClass.getResource("/company-colors.json")!!.readText())
+        fun colors(palette: TabletSelf.Palette, day: Boolean) =
+            if (day) companyColors(palette, true, 0x0E5A47, 0x754800, 0x7FE0C0, 0xFFD48A) else companyColors(palette, false, 0x7FE0C0, 0xFFD48A, 0x7FE0C0, 0xFFD48A)
+        val all = samples.mapValues { Json.decodeFromJsonElement(TabletSelf.Palette.serializer(), it.value.getValue("palette")) }
+        for ((name, palette) in all) for (day in listOf(true, false)) assertNotNull(colors(palette, day), "$name, day $day")
+        val red = all.getValue("red")
+        assertEquals(0xD3202F, colors(red, true)!!.button)
+        fun changed(name: String, to: String?) = red.copy(tablet = red.tablet!!.let { t -> t.copy(light = if (to == null) t.light - name else t.light + (name to to)) })
+        // Missing, no colour, words that fade, a dark page by day, a menu the status words fade on.
+        val bad = listOf("nav" to null, "text" to "red", "textMuted" to "#a0a0a0", "background" to "#202020", "nav" to "#8090b0", "onButton" to "#d02030")
+        for ((name, to) in bad) assertNull(colors(changed(name, to), true), "$name $to")
+        assertNotNull(colors(changed("nav", null), false))
+        assertNull(companyColors(null, true, 0, 0, 0, 0))
     }
 
     private fun leg(stop: String, progress: String) =
