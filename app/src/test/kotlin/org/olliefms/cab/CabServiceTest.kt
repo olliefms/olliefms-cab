@@ -31,6 +31,7 @@ import org.olliefms.cab.core.PairedTablet
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowSystemClock
 
@@ -284,5 +285,28 @@ class CabServiceTest {
         ShadowLooper.idleMainLooper(5, java.util.concurrent.TimeUnit.MINUTES)
         assertEquals(at, alarms.scheduledAlarms.minOf { it.triggerAtMs })
         service.destroy()
+    }
+
+    @Test
+    @Config(sdk = [36])
+    fun `once the battery exemption is given, opening the app makes the waking exact`() {
+        shadowOf(app).grantPermissions(
+            Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+        )
+        app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_PLUGGED, 1))
+        app.use(cab)
+        val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
+        fun exact() = alarms.scheduledAlarms.minBy { it.triggerAtMs }.windowLengthMs == 0L
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        val service = Robolectric.buildService(CabService::class.java).create().startCommand(0, 1)
+        try {
+            ShadowLooper.runUiThreadTasks()
+            assertFalse(exact())
+            ShadowAlarmManager.setCanScheduleExactAlarms(true)
+            service.startCommand(0, 2)
+            assertTrue(exact())
+        } finally {
+            service.destroy()
+        }
     }
 }
