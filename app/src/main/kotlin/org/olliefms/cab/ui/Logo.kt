@@ -24,14 +24,14 @@ import org.olliefms.cab.core.light
 
 private class Mark(val picture: Bitmap, /** For one with nothing behind it: whether it is a light one. */ val light: Boolean?)
 
-/** The company's logo. One that is see-through and too near the screen's own colour gets a plate behind it. */
+/** The company's logo. One that is see-through and too near the top line's own colour gets a plate behind it. */
 @Composable
 fun Logo(file: File, name: String, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
     val mark by produceState<Mark?>(null, file) { value = withContext(Dispatchers.IO) { read(file) } }
     mark?.let {
-        val night = light(p.back.toArgb()) < 0.18
-        val plate = if (it.light == night || it.light == null) Modifier else Modifier.clip(RoundedCornerShape(8.dp)).background(p.ink).padding(6.dp, 4.dp)
+        val night = light(p.nav.toArgb()) < 0.18
+        val plate = if (it.light == night || it.light == null) Modifier else Modifier.clip(RoundedCornerShape(8.dp)).background(p.onNav).padding(6.dp, 4.dp)
         Image(it.picture.asImageBitmap(), name, modifier.then(plate).heightIn(max = 44.dp).widthIn(max = 200.dp))
     }
 }

@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val company by lazy {
-        app.cab.flatMapLatest { (it as? Pairing.Done)?.cab?.state ?: flowOf(null) }.map { it?.self?.brand?.mainColor }.distinctUntilChanged()
+        app.cab.flatMapLatest { (it as? Pairing.Done)?.cab?.state ?: flowOf(null) }.map { it?.self?.brand }.distinctUntilChanged()
     }
 
     private var askedAt = 0L
@@ -113,10 +113,10 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) { app.cab.collect { if (it is Pairing.Done) CabService.start(this@MainActivity) } }
         }
         // Known already when the tablet is turned: no flash of another colour.
-        val known = (app.cab.value as? Pairing.Done)?.cab?.state?.value?.self?.brand?.mainColor
+        val known = (app.cab.value as? Pairing.Done)?.cab?.state?.value?.self?.brand
         setContent {
-            val main by company.collectAsStateWithLifecycle(known)
-            CabTheme(day = !isSystemInDarkTheme(), main) {
+            val brand by company.collectAsStateWithLifecycle(known)
+            CabTheme(day = !isSystemInDarkTheme(), brand) {
                 Root()
             }
         }

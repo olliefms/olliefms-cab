@@ -1,6 +1,10 @@
 package org.olliefms.cab.core
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonTransformingSerializer
 import kotlinx.serialization.serializer
 import okhttp3.OkHttpClient
 import okhttp3.ResponseBody
@@ -52,8 +56,26 @@ data class TabletSelf(
 
     /** The company. Its logo is a path on the server, another one when the logo changes. */
     @Serializable
-    data class Brand(val name: String, val mainColor: String? = null, val logoUrl: String? = null) {
+    data class Brand(val name: String, val mainColor: String? = null, val logoUrl: String? = null, @Serializable(AnyPalette::class) val palette: Palette? = null) {
         internal val logo: String? get() = logoUrl?.takeIf { it.startsWith("/") }?.substringAfterLast('/')
+    }
+
+    /** The company's colours, by the server's names for them: a set of its own for these screens. See [companyColors]. */
+    @Serializable
+    data class Palette(val tablet: Shades? = null)
+
+    @Serializable
+    data class Shades(val light: Map<String, String> = emptyMap(), val dark: Map<String, String> = emptyMap())
+}
+
+// Colours in a shape not known here must not cost the tablet the rest of the answer: what is no colour is left out.
+internal object AnyPalette : JsonTransformingSerializer<TabletSelf.Palette>(TabletSelf.Palette.serializer()) {
+    override fun transformDeserialize(element: JsonElement): JsonElement {
+        val tablet = (element as? JsonObject)?.get("tablet") as? JsonObject ?: return JsonObject(emptyMap())
+        val modes = listOf("light", "dark").associateWith { mode ->
+            JsonObject((tablet[mode] as? JsonObject).orEmpty().filterValues { it is JsonPrimitive && it.isString })
+        }
+        return JsonObject(mapOf("tablet" to JsonObject(modes)))
     }
 }
 

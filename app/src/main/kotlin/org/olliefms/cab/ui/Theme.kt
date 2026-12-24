@@ -27,9 +27,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.olliefms.cab.R
+import org.olliefms.cab.core.TabletSelf
+import org.olliefms.cab.core.companyColors
 import org.olliefms.cab.core.mainColor
 
-/** Every colour in the app. A company's own main colour (CB18) replaces [go] and [onGo] alone. */
+/**
+ * Every colour in the app. A company's palette (CB18) replaces all but [good] and [warn], which mean the same in every truck.
+ * The top line and the menu look like the page unless the company's do not.
+ */
 data class Palette(
     val back: Color,
     val card: Color,
@@ -40,6 +45,16 @@ data class Palette(
     val onGo: Color,
     val good: Color,
     val warn: Color,
+    /** Marks without words. */
+    val mark: Color = go,
+    /** Around a button. */
+    val edge: Color = line,
+    val nav: Color = back,
+    val onNav: Color = ink,
+    val navOn: Color = ink,
+    val onNavOn: Color = back,
+    val navGood: Color = good,
+    val navWarn: Color = warn,
 )
 
 val Night = Palette(
@@ -52,10 +67,23 @@ val Day = Palette(
     go = Color(0xFF0E5A47), onGo = Color(0xFFFFFFFF), good = Color(0xFF0E5A47), warn = Color(0xFF754800),
 )
 
-internal fun Palette.with(main: String?): Palette =
-    mainColor(main, card.toArgb() and 0xFFFFFF)?.let { copy(go = Color(it.back or OPAQUE), onGo = Color(it.ink or OPAQUE)) } ?: this
+/** [day]'s colours or night's as the [brand] has them. A server from before the palettes gives a main colour alone. */
+internal fun palette(day: Boolean, brand: TabletSelf.Brand?): Palette {
+    val own = if (day) Day else Night
+    companyColors(brand?.palette, day, own.good.rgb, own.warn.rgb, Night.good.rgb, Night.warn.rgb)?.let {
+        return Palette(
+            back = solid(it.background), card = solid(it.surface), ink = solid(it.text), dim = solid(it.textMuted), line = solid(it.border),
+            go = solid(it.button), onGo = solid(it.onButton), good = own.good, warn = own.warn, mark = solid(it.accent), edge = solid(it.control),
+            nav = solid(it.nav), onNav = solid(it.onNav), navOn = solid(it.navActive), onNavOn = solid(it.onNavActive),
+            navGood = Night.good, navWarn = Night.warn,
+        )
+    }
+    val main = mainColor(brand?.mainColor, own.card.rgb) ?: return own
+    return own.copy(go = solid(main.back), onGo = solid(main.ink), mark = solid(main.back))
+}
 
-private const val OPAQUE = 0xFF shl 24
+private val Color.rgb get() = toArgb() and 0xFFFFFF
+private fun solid(rgb: Int) = Color(rgb or (0xFF shl 24))
 
 val LocalPalette = staticCompositionLocalOf { Night }
 
@@ -73,11 +101,11 @@ private val Overpass = FontFamily(
  * Lays every screen out on one of two boards, 1280 by 800 or 420 by 800, and
  * scales the board to the room there is, so that each screen fits any tablet and
  * any split. Only long notes and the like need more room: see [Rest].
- * [main] is the company's own colour, such as "#1f6f43".
+ * [brand] is the company, for its colours.
  */
 @Composable
-fun CabTheme(day: Boolean, main: String? = null, content: @Composable () -> Unit) {
-    val palette = remember(day, main) { (if (day) Day else Night).with(main) }
+fun CabTheme(day: Boolean, brand: TabletSelf.Brand? = null, content: @Composable () -> Unit) {
+    val palette = remember(day, brand) { palette(day, brand) }
     // Inside Android's own bars, but not the keyboard, which would shrink the board as it opens.
     val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     BoxWithConstraints(Modifier.fillMaxSize().background(palette.back).windowInsetsPadding(bars)) {

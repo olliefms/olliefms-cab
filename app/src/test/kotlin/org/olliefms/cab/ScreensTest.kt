@@ -37,6 +37,8 @@ import android.graphics.Paint
 import java.io.File
 import java.time.Duration
 import java.time.Instant
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -56,6 +58,10 @@ import org.olliefms.cab.core.TripNow
 import org.olliefms.cab.ui.AboutScreen
 import org.olliefms.cab.ui.Bar
 import org.olliefms.cab.ui.CabTheme
+import org.olliefms.cab.ui.Day
+import androidx.compose.ui.graphics.Color
+import org.olliefms.cab.ui.palette
+import org.olliefms.cab.ui.Night
 import org.olliefms.cab.ui.Doing
 import org.olliefms.cab.ui.DrivingScreen
 import org.olliefms.cab.ui.Need
@@ -170,7 +176,7 @@ class ScreensTest {
     private fun company(name: String, day: Boolean, color: String, mark: Int) {
         val s = state().let { it.copy(self = it.self.copy(brand = TabletSelf.Brand("Ridgeway Freight", color)), logo = logo(name, mark)) }
         compose.setContent {
-            CabTheme(day, color) {
+            CabTheme(day, TabletSelf.Brand("Ridgeway Freight", color)) {
                 Column {
                     Bar(s, Truck(located = true, on = true), now)
                     StoppedScreen(s, now, doing)
@@ -186,6 +192,76 @@ class ScreensTest {
 
     @Test
     fun `a company's own look by day`() = company("company-day", true, "#f2b705", 0xFFF2F2F2.toInt())
+
+    private fun painted(company: String): TabletSelf.Brand {
+        val sample = Json.parseToJsonElement(javaClass.getResource("/company-colors.json")!!.readText()).jsonObject.getValue(company).jsonObject
+        return TabletSelf.Brand("Ridgeway Freight", null, null, Json.decodeFromJsonElement(TabletSelf.Palette.serializer(), sample.getValue("palette")))
+    }
+
+    // What a page of its own shows, below the top line.
+    private fun painted(name: String, company: String, day: Boolean, driving: Boolean = false, mark: Int = -1) {
+        val brand = painted(company)
+        val s = state().let { it.copy(self = it.self.copy(brand = brand), logo = logo(name, mark)) }
+        compose.setContent {
+            CabTheme(day, brand) {
+                Column {
+                    Bar(s, Truck(located = true, on = true, driving = driving), now)
+                    if (driving) DrivingScreen(s, now) else StoppedScreen(s, now, doing)
+                }
+            }
+        }
+        // Beside another app the top line has no logo.
+        if ("split" !in name) compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Ridgeway Freight").fetchSemanticsNodes().isNotEmpty() }
+        picture("painted-$name")
+    }
+
+    @Test
+    fun `a company's palette goes where it belongs, and nothing changes without one`() {
+        assertEquals(listOf(Day, Night), listOf(true, false).map { palette(it, null) })
+        assertEquals(listOf(Day, Night), listOf(true, false).map { palette(it, TabletSelf.Brand("Ridgeway Freight")) })
+        val red = palette(true, painted("red"))
+        assertEquals(
+            listOf(0xFFFCF9F9, 0xFFD3202F, 0xFFFFFFFF, 0xFF1D2F66, 0xFFFFFFFF, 0xFF1D2F66).map(::Color),
+            listOf(red.back, red.go, red.navOn, red.nav, red.onNav, red.onNavOn),
+        )
+        assertEquals(listOf(Day.good, Day.warn, Night.good, Night.warn), listOf(red.good, red.warn, red.navGood, red.navWarn))
+        // One that cannot be used leaves the main colour, as from a server without palettes.
+        val main = TabletSelf.Brand("Ridgeway Freight", "#1f3f8f")
+        assertEquals(palette(true, main), palette(true, main.copy(palette = TabletSelf.Palette())))
+        assertEquals(Day.back to Color(0xFF1F3F8F), palette(true, main).let { it.back to it.mark })
+    }
+
+    @Test
+    fun `red and navy by day`() = painted("red-day", "red", true)
+
+    @Test
+    fun `red and navy at night`() = painted("red-night", "red", false)
+
+    @Test
+    fun `yellow by day`() = painted("yellow-day", "yellow", true)
+
+    @Test
+    fun `yellow at night`() = painted("yellow-night", "yellow", false)
+
+    @Test
+    fun `blue by day`() = painted("blue-day", "blue", true)
+
+    @Test
+    fun `blue at night`() = painted("blue-night", "blue", false)
+
+    @Test
+    fun `red and navy while driving by day`() = painted("red-driving-day", "red", true, driving = true)
+
+    @Test
+    fun `red and navy while driving at night`() = painted("red-driving-night", "red", false, driving = true)
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `red and navy beside another app`() = painted("red-split-day", "red", true)
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `red and navy beside another app at night`() = painted("red-split-night", "red", false)
 
     @Test
     fun `driving has nothing to press`() {

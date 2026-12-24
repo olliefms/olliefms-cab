@@ -30,12 +30,12 @@ import org.olliefms.cab.core.clock
 @Composable
 private fun standing(state: CabState, truck: Truck) = LocalPalette.current.let { p ->
     when {
-        !truck.on -> "Location off" to p.warn
-        !truck.located -> "No GPS" to p.warn
-        truck.paused -> "Location paused" to p.warn
-        state.shut != null -> (if (state.waiting > 0) "${state.shut}, ${state.waiting} to send" else state.shut.orEmpty()) to p.warn
-        !state.online -> (if (state.waiting > 0) "No signal, ${state.waiting} to send" else "No signal") to p.warn
-        else -> "Location on" to p.good
+        !truck.on -> "Location off" to p.navWarn
+        !truck.located -> "No GPS" to p.navWarn
+        truck.paused -> "Location paused" to p.navWarn
+        state.shut != null -> (if (state.waiting > 0) "${state.shut}, ${state.waiting} to send" else state.shut.orEmpty()) to p.navWarn
+        !state.online -> (if (state.waiting > 0) "No signal, ${state.waiting} to send" else "No signal") to p.navWarn
+        else -> "Location on" to p.navGood
     }
 }
 
@@ -51,17 +51,21 @@ fun Bar(state: CabState, truck: Truck, now: Instant, about: (() -> Unit)? = null
     val aboard = listOf(state.aboard(), state.aboard(short = true))
     val (text, color) = standing(state, truck)
     if (LocalNarrow.current) {
-        Column(Modifier.fillMaxWidth().then(tap).padding(horizontal = 26.dp)) {
-            if (!truck.driving && aboard.first().isNotEmpty()) Fit(aboard, 18, Modifier.fillMaxWidth().padding(top = 10.dp), lines = 2)
-            if (!truck.on || !truck.located || truck.paused || !state.online || state.shut != null) Words(text, 22, Modifier.padding(top = 8.dp), color, FontWeight.Bold)
+        val names = !truck.driving && aboard.first().isNotEmpty()
+        val wrong = !truck.on || !truck.located || truck.paused || !state.online || state.shut != null
+        // A colour of its own needs an edge below the words.
+        val edge = if (p.nav != p.back && (names || wrong)) 10.dp else 0.dp
+        Column(Modifier.fillMaxWidth().background(p.nav).then(tap).padding(horizontal = 26.dp).padding(bottom = edge)) {
+            if (names) Fit(aboard, 18, Modifier.fillMaxWidth().padding(top = 10.dp), lines = 2)
+            if (wrong) Words(text, 22, Modifier.padding(top = 8.dp), color, FontWeight.Bold)
         }
         return
     }
-    Row(Modifier.fillMaxWidth().height(64.dp).then(tap).padding(horizontal = 28.dp), Arrangement.spacedBy(28.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(64.dp).background(p.nav).then(tap).padding(horizontal = 28.dp), Arrangement.spacedBy(28.dp), Alignment.CenterVertically) {
         state.logo?.let { Logo(it, state.self.brand?.name.orEmpty()) }
         Fit(aboard, 22, Modifier.weight(1f))
         Words(text, 22, color = color, weight = FontWeight.SemiBold)
-        Words(clock(now, ZoneId.systemDefault().id, now), 26)
+        Words(clock(now, ZoneId.systemDefault().id, now), 26, color = p.onNav)
     }
     Box(Modifier.fillMaxWidth().height(2.dp).background(p.line))
 }
@@ -72,5 +76,5 @@ private fun Fit(ways: List<String>, size: Int, modifier: Modifier, lines: Int = 
     val measurer = rememberTextMeasurer()
     val style = LocalTextStyle.current.copy(fontSize = size.sp, fontWeight = FontWeight.Bold)
     val said = ways.firstOrNull { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width <= constraints.maxWidth } ?: ways.last()
-    Words(said, size, weight = FontWeight.Bold, lines = lines)
+    Words(said, size, color = LocalPalette.current.onNav, weight = FontWeight.Bold, lines = lines)
 }
