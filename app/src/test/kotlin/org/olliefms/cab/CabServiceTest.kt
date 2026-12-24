@@ -9,6 +9,7 @@ import android.content.Intent
 import android.location.Location
 import android.location.LocationManager
 import android.os.BatteryManager
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -136,11 +137,43 @@ class CabServiceTest {
         // Said once.
         again()
         assertEquals(null, notes.getNotification(3))
+        // Opened and left again before that: the driver closed it.
+        kept.edit().putBoolean("open", true).commit()
+        app.onCreate()
+        ShadowLooper.runUiThreadTasks()
+        app.shown()
+        assertTrue(app.onScreen.value && kept.getBoolean("open", false))
+        app.hidden()
+        after(6)
+        after(6)
+        assertFalse(app.onScreen.value || kept.getBoolean("open", false))
+        assertEquals(null, notes.getNotification(3))
+        service.destroy()
+    }
+
+    @Test
+    fun `ended just as an update covered it, or behind a dark screen, it says so too`() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        app.use(cab)
+        val service = Robolectric.buildService(CabService::class.java).create().startCommand(0, 1)
+        val notes = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val kept = app.getSharedPreferences("truck", Context.MODE_PRIVATE)
+        fun again() {
+            app.onCreate()
+            ShadowLooper.runUiThreadTasks()
+            after(6)
+            after(6)
+        }
         // Covered by the update a moment before it ended the app.
         shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).lastUpdateTime = 1_000_500
         kept.edit().putLong("left", 1_000_000).commit()
         again()
         assertNotNull(notes.getNotification(3))
+        app.shown()
+        assertEquals(null, notes.getNotification(3))
+        shadowOf(app.getSystemService(PowerManager::class.java)).turnScreenOn(false)
+        app.hidden()
+        assertTrue(!app.onScreen.value && kept.getBoolean("open", false))
         service.destroy()
     }
 
@@ -202,6 +235,9 @@ class CabServiceTest {
         val service = Robolectric.buildService(CabService::class.java).create()
         service.get().onStartCommand(null, 0, 1)
         ShadowLooper.runUiThreadTasks()
+        // The look after 5 seconds leaves it alone.
+        after(6)
+        assertEquals(null, shadowOf(app).nextStartedService)
         assertEquals(null, notes.getNotification(2))
         assertFalse(CabService.sees)
         drive(0.0, 35.0)

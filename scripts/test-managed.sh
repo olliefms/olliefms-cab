@@ -159,23 +159,33 @@ arrives 15 || fail "location did not start again at once"
 for _ in $(seq 15); do has "dumpsys notification --noredact" "NotificationRecord(.*pkg=$CAB .* id=3 " && told=1 && break; sleep 2; done
 [ "${told:-}" = 1 ] || fail "nobody is told that it closed"
 
-say "Ended with nobody told, as when an update's message is lost"
+say "Ended, and its process started for nothing, as an update can leave it"
 adb root || true
 # The connection drops a moment after this, not at once.
 sleep 5
 adb wait-for-device
 for _ in $(seq 15); do [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" = 0 ] && break; sleep 2; done
 [ "$(adb shell id -u | tr -d '\r')" = 0 ] || fail "only root can end it, and this virtual tablet has none"
-adb shell input keyevent KEYCODE_HOME
-# The service has to have run for a moment, to have set the alarm.
-sleep 10
-clear_log
-# Which says 255 when it did stop one.
-adb shell am stopservice -n $CAB/.CabService || true
-# It may be gone already. What starts it again below shows that it was.
-adb shell "kill -9 \$(pidof $CAB)" || true
-sleep 3
-if running; then fail "it was not ended, so this proves nothing"; fi
+end() {
+  adb shell input keyevent KEYCODE_HOME
+  # The service has to have run for a moment, to have set the alarm.
+  sleep 10
+  clear_log
+  # Which says 255 when it did stop one.
+  adb shell am stopservice -n $CAB/.CabService || true
+  # It may be gone already. What starts it again below shows that it was.
+  adb shell "kill -9 \$(pidof $CAB)" || true
+  sleep 3
+  if running; then fail "it was not ended, so this proves nothing"; fi
+}
+end
+# Refused, but only once the process runs.
+adb shell content query --uri content://$CAB.androidx-startup || true
+arrives 15 || fail "the process did not start location"
+adb logcat -d -s Cab:I | grep "Starting location again: nothing else did" || fail "something else started it"
+
+say "Ended with nobody told, as when an update's message is lost"
+end
 arrives 120 || fail "nothing started location again"
 adb logcat -d -s Cab:I | grep "Starting location again: $CAB.WATCH" || fail "something else started it"
 

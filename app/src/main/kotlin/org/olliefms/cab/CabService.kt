@@ -106,6 +106,7 @@ class CabService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        runs = true
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.running), NotificationManager.IMPORTANCE_LOW),
         )
@@ -336,6 +337,7 @@ class CabService : Service() {
             .build()
 
     override fun onDestroy() {
+        runs = false
         sees = false
         try {
             LocationManagerCompat.removeUpdates(getSystemService(LocationManager::class.java), listener)
@@ -367,6 +369,11 @@ class CabService : Service() {
 
         fun allowed(context: Context): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+        /** Whether it runs, with or without the location. */
+        @Volatile
+        var runs = false
+            private set
 
         /** Whether it runs and Android gives it the location. */
         @Volatile
