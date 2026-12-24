@@ -23,6 +23,8 @@ data class HoursLeft(
     val restingSince: String? = null,
     /** When they were as given here: the server works out what is left each time it is asked. */
     val readAt: String? = null,
+    /** Carried on since they were entered by what the truck was seen to do, which nobody has confirmed. */
+    val estimated: Boolean = false,
 ) {
     /** Whether the figures still hold. Without signal they stop counting down. */
     fun fresh(now: Instant): Boolean =
@@ -36,9 +38,11 @@ data class HoursLeft(
     }
 }
 
+// With an estimate the driver has worked since the entry, or may have: its duty status and rest are over, and
+// saved again they would hide that work.
 internal fun HosAvailable.left(at: Instant) = HoursLeft(
     driver.id, driver.name, now?.driveMinutes, now?.windowMinutes, now?.cycleMinutes,
-    entered?.status, entered?.asOf, entered?.restingSince, at.stamp(),
+    entered?.status.takeIf { estimate == null }, entered?.asOf, entered?.restingSince.takeIf { estimate == null }, at.stamp(), estimate != null,
 )
 
 /** The driver's hours as they are [at] this moment. */
@@ -80,6 +84,6 @@ internal fun List<HoursLeft>.crew(self: TabletSelf, waiting: List<Queued>): List
 internal fun HoursLeft.with(entered: Action.Hours): HoursLeft = entered.hours.let {
     copy(
         drive = it.driveMinutes, shift = it.windowMinutes, cycle = it.cycleMinutes, status = it.status,
-        asOf = it.asOf, restingSince = it.restingSince.orNull(), readAt = it.asOf,
+        asOf = it.asOf, restingSince = it.restingSince.orNull(), readAt = it.asOf, estimated = false,
     )
 }

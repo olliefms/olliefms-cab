@@ -480,6 +480,28 @@ class CabTest {
     }
 
     @Test
+    fun `a rest entered before the truck drove is never entered again`() {
+        fun read(estimate: String) = OllieJson.decodeFromString(org.olliefms.sdk.models.HosAvailable.serializer(), """{"driver":{"id":"d","name":"Dale"},
+            "now":{"driveMinutes":300,"windowMinutes":400,"cycleMinutes":2000,"breakMinutes":200,"drivableMinutes":200},"unusable":null,
+            "entered":{"id":"h","driverId":"d","asOf":"2026-12-22T21:00:00Z","status":"off_duty","driveMinutes":660,"windowMinutes":840,"cycleMinutes":2400,
+            "breakMinutes":null,"restingSince":"2026-12-22T11:00:00Z","recapMinutes":[],"split":null,"source":"device","notes":null,"createdBy":"p",
+            "createdAt":"2026-12-22T21:00:00Z"}$estimate}""").left(time)
+        // As from an older server, or still at rest: it goes on.
+        for (none in listOf("", ""","estimate":null""")) {
+            val rest = read(none)
+            assertEquals("off_duty" to false, rest.status to rest.estimated)
+            assertEquals("2026-12-22T11:00:00Z", rest.enter("off_duty", 300, 400, 2_000, time).hours.restingSince.orNull())
+        }
+        val seen = read(""","estimate":{"seenAt":"2026-12-23T17:00:00Z","rests":[],"parked":null}""")
+        assertEquals(null to true, seen.status to seen.estimated)
+        assertEquals(300L, seen.drive)
+        val entered = seen.enter("off_duty", 300, 400, 2_000, time)
+        assertNull(entered.hours.restingSince.orNull())
+        // What the driver entered is no estimate.
+        assertEquals("off_duty" to false, seen.with(entered).let { it.status to it.estimated })
+    }
+
+    @Test
     fun `a rest under way keeps its beginning, and one in doubt starts anew`() {
         val began = "2026-12-23T13:00:00Z"
         val rest = HoursLeft("d", "Dale", 180, 240, 1_800, "off_duty", began, null, time.stamp())

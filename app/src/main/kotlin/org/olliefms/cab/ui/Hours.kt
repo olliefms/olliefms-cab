@@ -69,6 +69,7 @@ internal fun HoursPage(state: CabState, now: Instant, doing: Doing) {
             val since = when {
                 who.asOf == null -> "not entered"
                 who.drive == null -> "out of date"
+                live && who.estimated -> "estimated from the truck's location"
                 live -> who.asOf?.let(at)?.let { "entered $it" }
                 else -> who.readAt?.let(at)?.let { "last known $it" }
             }

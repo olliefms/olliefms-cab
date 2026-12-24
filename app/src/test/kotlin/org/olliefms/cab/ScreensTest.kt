@@ -699,6 +699,25 @@ class ScreensTest {
         compose.onNodeWithText("Save").assertIsNotEnabled()
     }
 
+    private fun estimated(name: String) {
+        show { StoppedScreen(state().copy(hours = listOf(crew[0].copy(status = null, estimated = true))), now, doing) }
+        press("Hours")
+        compose.onNodeWithText("Planning only, estimated from the truck's location").assertExists()
+        compose.onAllNodesWithText("+5 min")[0].performClick()
+        // Nobody said what the driver is doing now.
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        picture(name)
+        press("On duty")
+        compose.onNodeWithText("Save").assertIsEnabled()
+    }
+
+    @Test
+    fun `hours carried on from the truck are called an estimate`() = estimated("hours-estimated")
+
+    @Test
+    @Config(qualifiers = SPLIT)
+    fun `hours carried on from the truck beside a GPS app`() = estimated("hours-estimated-split")
+
     @Test
     fun `entering hours`() = hours("hours")
 
