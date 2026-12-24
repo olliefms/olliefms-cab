@@ -265,7 +265,7 @@ private fun StopPage(state: CabState, trip: TripNow, stop: TripStop, now: Instan
                     when {
                         left != null -> Fact("Left", clock(left, stop.timezone, now), 36, each, lines = 2)
                         arrived != null -> Fact("Arrived", clock(arrived, stop.timezone, now), 36, each, lines = 2)
-                        eta != null -> Fact("ETA", clock(eta, stop.timezone, now), 36, each, if ((stop.lateBy(eta) ?: 0) > 0) p.warn else p.good, lines = 2)
+                        eta != null -> Fact("ETA", clock(eta, stop.timezone, now), 36, each, stop.lateBy(eta).let { if (it == null) p.ink else if (it > 0) p.warn else p.good }, lines = 2)
                     }
                     // As wide as it needs, which leaves a day and time on one line.
                     if (miles != null) Fact("Miles left", miles, 36)
