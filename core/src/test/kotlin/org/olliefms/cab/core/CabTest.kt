@@ -506,10 +506,11 @@ class CabTest {
         }
         assertEquals("driving", read(drive = 300, status = "driving", behind = true).status)
         val guess = read(seen.replace("[]", """[{"from":"2026-12-22T21:00:00Z","to":"2026-12-23T08:00:00Z"}]"""))
-        assertEquals(listOf(false, true), listOf(read(seen).restGuessed, guess.restGuessed))
-        // What the driver entered is no guess.
+        assertEquals(true, guess.estimated)
+        assertNull(guess.saved())
+        // What the driver enters is no estimate.
         val said = guess.with(guess.enter("off_duty", 660, 840, 2_400, time))
-        assertEquals(listOf("off_duty", false, false), listOf(said.status, said.estimated, said.restGuessed))
+        assertEquals("off_duty" to false, said.status to said.estimated)
     }
 
     @Test

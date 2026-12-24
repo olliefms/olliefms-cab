@@ -712,18 +712,6 @@ class ScreensTest {
     }
 
     @Test
-    fun `a rest guessed from a parked truck is the driver's to say`() {
-        show { StoppedScreen(state().copy(hours = listOf(crew[0].copy(status = null, estimated = true, restGuessed = true))), now, doing) }
-        press("Hours")
-        compose.onNodeWithText("Planning only, time parked counted as rest").assertExists()
-        press("Off duty")
-        compose.onNodeWithText("Save").assertIsNotEnabled()
-        picture("hours-guessed")
-        repeat(3) { compose.onAllNodesWithText("Set")[0].performClick() }
-        compose.onNodeWithText("Save").assertIsEnabled()
-    }
-
-    @Test
     fun `hours carried on from the truck are called an estimate`() = estimated("hours-estimated")
 
     @Test
