@@ -26,6 +26,11 @@ running() { has "dumpsys activity services $CAB/.CabService" "isForeground=true"
 granted() { has "dumpsys package $CAB" "android.permission.$1: granted=true"; }
 # CabService.OPEN is 2. Its words are no use here: the channel has them too, and stays.
 asked() { has "dumpsys notification --noredact" "NotificationRecord(.*pkg=$CAB .* id=2 "; }
+# Android refuses now and then, while something is writing to it. Old lines must not pass for new ones.
+clear_log() {
+  for _ in $(seq 10); do adb logcat -c && return 0; sleep 1; done
+  fail "the log could not be cleared"
+}
 # Whether Cab was given a location since the log was last cleared.
 arrives() {
   for _ in $(seq "$1"); do
@@ -68,12 +73,12 @@ if [ "$SDK" -ge 30 ]; then
   adb shell pm grant $CAB android.permission.ACCESS_FINE_LOCATION
   adb shell pm revoke $CAB android.permission.ACCESS_BACKGROUND_LOCATION
   adb shell input keyevent KEYCODE_HOME
-  adb logcat -c
+  clear_log
   adb install -r $APK/debug/app-debug.apk
   for _ in $(seq 15); do asked && break; sleep 2; done
   asked || fail "nobody was asked to open the app"
   if arrives 10; then fail "location arrived without leave, so this proves nothing"; fi
-  adb logcat -c
+  clear_log
   adb shell am start -W -n $CAB/.MainActivity
   arrives 30 || fail "location did not start when the app was opened"
   if asked; then fail "the driver is still asked to open the app"; fi
@@ -87,7 +92,7 @@ grep -q "ACCESS_FINE_LOCATION=true" /tmp/policy.txt || fail "the policy was not 
 if grep -q "=false" /tmp/policy.txt; then fail "a policy was not taken"; fi
 for p in ACCESS_FINE_LOCATION ACCESS_BACKGROUND_LOCATION CAMERA; do granted $p || fail "$p was not granted"; done
 
-adb logcat -c
+clear_log
 say "Opening it: only the battery is still asked for"
 adb shell am start -W -n $CAB/.MainActivity
 arrives 30 || fail "location did not start"
@@ -113,7 +118,7 @@ if [ "$SDK" -ge 30 ]; then
 fi
 
 say "Updating it, without opening it"
-adb logcat -c
+clear_log
 adb install -r $APK/debug/app-debug.apk
 arrives 30 || fail "location did not start after an update"
 
@@ -123,5 +128,46 @@ adb wait-for-device
 for _ in $(seq 120); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
 arrives 90 || fail "location did not start after a restart"
 granted ACCESS_BACKGROUND_LOCATION || fail "the permission was lost in a restart"
+
+# As on a tablet where somebody allowed it, for what follows needs it.
+adb shell dumpsys deviceidle whitelist +$CAB >/dev/null
+adb shell am start -W -n $CAB/.MainActivity
+arrives 30 || fail "location did not start"
+
+# No proof by itself: opened after the update, the app starts location too. The next part is.
+say "Updating it while it is open, and is opened again in the middle"
+for n in 1 2 3; do
+  clear_log
+  # On the tablet itself, where nothing slows it down. It ends when the update does.
+  adb shell 'touch /data/local/tmp/updating; while [ -e /data/local/tmp/updating ]; do am start -n '$CAB'/.MainActivity >/dev/null 2>&1; done' &
+  again=$!
+  sleep 1
+  adb install -r $APK/debug/app-debug.apk
+  adb shell rm -f /data/local/tmp/updating
+  wait $again || true
+  adb shell input keyevent KEYCODE_HOME
+  adb logcat -d | grep -E "INVALID START|Starting location again|pkg removed" | cut -c1-200 || true
+  arrives 120 || fail "location did not start again after update $n"
+done
+
+say "Ended with nobody told, as when an update's message is lost"
+adb root || true
+# The connection drops a moment after this, not at once.
+sleep 5
+adb wait-for-device
+for _ in $(seq 15); do [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" = 0 ] && break; sleep 2; done
+[ "$(adb shell id -u | tr -d '\r')" = 0 ] || fail "only root can end it, and this virtual tablet has none"
+adb shell input keyevent KEYCODE_HOME
+# The service has to have run for a moment, to have set the alarm.
+sleep 10
+clear_log
+# Which says 255 when it did stop one.
+adb shell am stopservice -n $CAB/.CabService || true
+# It may be gone already. What starts it again below shows that it was.
+adb shell "kill -9 \$(pidof $CAB)" || true
+sleep 3
+if running; then fail "it was not ended, so this proves nothing"; fi
+arrives 120 || fail "nothing started location again"
+adb logcat -d -s Cab:I | grep "Starting location again: $CAB.WATCH" || fail "something else started it"
 
 say "All held"

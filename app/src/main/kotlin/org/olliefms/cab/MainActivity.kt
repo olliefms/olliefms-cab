@@ -337,17 +337,19 @@ class MainActivity : ComponentActivity() {
             if (truck.driving) {
                 DrivingScreen(state, now, if (truck.lost) app::parked else null)
             }
-            else StoppedScreen(state, now, doing) {
+            else {
                 val refused = state.refused
                 val last = done
-                when {
-                    last != null -> Notice(last.second, if (last.first == null) "OK" else "Undo", {
+                val notice: (@Composable () -> Unit)? = when {
+                    last != null -> ({ Notice(last.second, if (last.first == null) "OK" else "Undo", {
                         done = null
                         last.first?.let { key -> lifecycleScope.launch { if (!cab.undo(key)) done = null to "Already sent" } }
-                    })
+                    }) })
                     // After what was just done, which is gone in seconds.
-                    refused != null -> Notice(state.told(refused), "OK", { lifecycleScope.launch { cab.dismiss(refused) } })
+                    refused != null -> ({ Notice(state.told(refused), "OK", { lifecycleScope.launch { cab.dismiss(refused) } }) })
+                    else -> null
                 }
+                StoppedScreen(state, now, doing, notice)
             }
         }
     }

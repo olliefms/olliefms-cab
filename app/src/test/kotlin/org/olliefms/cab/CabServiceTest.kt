@@ -1,6 +1,7 @@
 package org.olliefms.cab
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
@@ -167,5 +168,36 @@ class CabServiceTest {
         assertEquals(null, shadowOf(app).nextStartedService)
         Restart().onReceive(app as Context, Intent(Intent.ACTION_BOOT_COMPLETED))
         assertEquals(CabService::class.java.name, shadowOf(app).nextStartedService?.component?.className)
+    }
+
+    @Test
+    fun `wakings stand ready to start it again, sooner on power`() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        app.use(cab)
+        val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
+        fun minutes() = alarms.scheduledAlarms.map { (it.triggerAtMs - SystemClock.elapsedRealtime()) / 60_000 }.sorted()
+        Restart().onReceive(app as Context, Intent(Intent.ACTION_BOOT_COMPLETED))
+        // Not sooner: each waking may ask the driver to open the app.
+        assertEquals(listOf(15L, 15L), minutes())
+        Restart.watch(app, following = true)
+        assertEquals(listOf(3L, 15L), minutes())
+        app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_PLUGGED, 0))
+        Restart.watch(app, following = true)
+        assertEquals(listOf(15L, 15L), minutes())
+    }
+
+    @Test
+    @Config(sdk = [36])
+    fun `a service without location lets the waking come, which asks again`() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        app.use(cab)
+        val service = Robolectric.buildService(CabService::class.java).create().startCommand(0, 1)
+        ShadowLooper.runUiThreadTasks()
+        assertFalse(CabService.sees)
+        val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
+        val at = alarms.scheduledAlarms.minOf { it.triggerAtMs }
+        ShadowLooper.idleMainLooper(5, java.util.concurrent.TimeUnit.MINUTES)
+        assertEquals(at, alarms.scheduledAlarms.minOf { it.triggerAtMs })
+        service.destroy()
     }
 }

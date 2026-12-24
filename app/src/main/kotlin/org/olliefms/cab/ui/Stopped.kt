@@ -65,6 +65,7 @@ import org.olliefms.cab.core.kind
 import org.olliefms.cab.core.lateBy
 import org.olliefms.cab.core.leftAt
 import org.olliefms.cab.core.moveEta
+import org.olliefms.cab.core.news
 import org.olliefms.cab.core.place
 import org.olliefms.cab.core.stamp
 import org.olliefms.cab.core.street
@@ -102,18 +103,29 @@ private enum class Tab(val label: String, val short: String = label) {
     }
 }
 
-/** The screen while the truck stands: the trip and what the company has switched on. */
+/**
+ * The screen while the truck stands: the trip and what the company has switched on.
+ * [notice] goes before news of a trip that changed, which waits.
+ */
 @Composable
-fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composable () -> Unit = {}) {
+fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: (@Composable () -> Unit)? = null) {
+    val news = remember(state.unconfirmed, now) { state.news(now) }
+    var reading by remember { mutableStateOf(false) }
+    if (news.isEmpty()) reading = false
     val tabs = Tab.entries.filter { it.on(state.self.tablet) }
     var picked by rememberSaveable { mutableStateOf(Tab.TRIP) }
     val tab = if (picked in tabs) picked else tabs.firstOrNull()
+    val pick = { to: Tab ->
+        picked = to
+        reading = false
+    }
     val narrow = LocalNarrow.current
     val page: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier, Arrangement.spacedBy(18.dp)) {
             Box(Modifier.weight(1f)) {
                 val trip = state.now
                 when {
+                    reading && news.isNotEmpty() -> NewsPage(news.first(), doing) { reading = false }
                     tab == null -> Unit
                     tab == Tab.TRAILER -> TrailerPage(state, doing)
                     tab == Tab.HOURS -> HoursPage(state, now, doing)
@@ -126,9 +138,10 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
                     }
                 }
             }
-            notice()
+            if (notice != null) notice()
+            else if (news.isNotEmpty() && !reading) Notice(news.first().title, "See", { reading = true })
             if (narrow && tabs.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(if (tabs.size > 2) 8.dp else 12.dp)) {
-                tabs.forEach { Press(if (tabs.size > 2) it.short else it.label, { picked = it }, Modifier.weight(1f), size = if (tabs.size > 4) 17 else if (tabs.size > 2) 21 else 26, chosen = it == tab) }
+                tabs.forEach { Press(if (tabs.size > 2) it.short else it.label, { pick(it) }, Modifier.weight(1f), size = if (tabs.size > 4) 17 else if (tabs.size > 2) 21 else 26, chosen = it == tab) }
             }
         }
     }
@@ -141,7 +154,7 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: @Composab
                     val on = it == tab
                     Box(
                         Modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(12.dp)).background(if (on) p.ink else p.back)
-                            .selectable(on, role = Role.Tab) { picked = it }.padding(horizontal = 18.dp),
+                            .selectable(on, role = Role.Tab) { pick(it) }.padding(horizontal = 18.dp),
                         Alignment.CenterStart,
                     ) { Label(it.label, 26, if (on) p.back else p.ink, FontWeight.Bold) }
                 }
