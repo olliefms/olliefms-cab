@@ -111,7 +111,10 @@ class CabTest {
                         "cycleMinutes":2130,"breakMinutes":200,"drivableMinutes":200},"unusable":null,"entered":{"id":"h","driverId":"d","asOf":"2026-12-23T17:00:00Z",
                         "status":"driving","driveMinutes":300,"windowMinutes":450,"cycleMinutes":2190,"breakMinutes":null,"restingSince":null,"recapMinutes":[],
                         "split":null,"source":"device","notes":null,"createdBy":"p","createdAt":"2026-12-23T17:00:00Z"}},{"driver":{"id":"e","name":"Ana Ruiz"},"now":null,
-                        "unusable":"none","entered":null}],"nextCursor":null}""")
+                        "unusable":"none","entered":null},{"driver":{"id":"r","name":"Lee"},"now":{"driveMinutes":660,"windowMinutes":840,"cycleMinutes":2190,
+                        "breakMinutes":200,"drivableMinutes":200},"unusable":null,"entered":{"id":"i","driverId":"r","asOf":"2026-12-23T17:00:00Z","status":"off_duty",
+                        "driveMinutes":660,"windowMinutes":840,"cycleMinutes":2190,"breakMinutes":null,"restingSince":null,"recapMinutes":[],"split":null,"source":"device",
+                        "notes":null,"createdBy":"p","createdAt":"2026-12-23T17:00:00Z"}}],"nextCursor":null}""")
                     path == "/v1/trips" && tripsDown -> MockResponse().setResponseCode(500)
                     path == "/v1/trips" -> json("""{"items":${OllieJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(Trip.serializer()), trips)},"nextCursor":null}""").also { reads += "trips" }
                     refusing && path.startsWith("/v1/trips/t/stops/") -> MockResponse().setResponseCode(409)
@@ -480,9 +483,53 @@ class CabTest {
     }
 
     @Test
+    fun `a rest entered before the truck drove is never entered again`() {
+        fun read(estimate: String = "", drive: Long = 660, cycle: Long = 2_400, status: String = "off_duty", behind: Boolean = false) =
+            OllieJson.decodeFromString(org.olliefms.sdk.models.HosAvailable.serializer(), """{"driver":{"id":"d","name":"Dale"},
+            "now":{"driveMinutes":$drive,"windowMinutes":400,"cycleMinutes":$cycle,"breakMinutes":200,"drivableMinutes":200},"unusable":null,
+            "entered":{"id":"h","driverId":"d","asOf":"2026-12-22T21:00:00Z","status":"$status","driveMinutes":660,"windowMinutes":840,"cycleMinutes":2400,
+            "breakMinutes":null,"restingSince":"2026-12-22T11:00:00Z","recapMinutes":[],"split":null,"source":"device","notes":null,"createdBy":"p",
+            "createdAt":"2026-12-22T21:00:00Z"}$estimate}""").left(time, behind)
+        fun HoursLeft.saved() = enter("off_duty", drive!!, shift!!, cycle!!, time).hours.restingSince.orNull()
+        // As from an older server, or still at rest: it goes on.
+        for (rest in listOf(read(), read(""","estimate":null"""), read(cycle = 2_900))) {
+            assertEquals("off_duty" to false, rest.status to rest.estimated)
+            assertEquals("2026-12-22T11:00:00Z", rest.saved())
+            // Not from what an older version kept, which did not know.
+            assertNull(rest.copy(estimated = null).saved())
+        }
+        val seen = ""","estimate":{"seenAt":"2026-12-23T17:00:00Z","rests":[],"parked":null}"""
+        // Seen to drive, driven by the stop times alone, and drive the server has yet to hear of.
+        for (over in listOf(read(seen), read(seen, 300), read(drive = 300), read(cycle = 2_000), read(behind = true))) {
+            assertNull(over.status)
+            assertNull(over.saved())
+        }
+        assertEquals("driving", read(drive = 300, status = "driving", behind = true).status)
+        val guess = read(seen.replace("[]", """[{"from":"2026-12-22T21:00:00Z","to":"2026-12-23T08:00:00Z"}]"""))
+        assertEquals(listOf(false, true), listOf(read(seen).restGuessed, guess.restGuessed))
+        // What the driver entered is no guess.
+        val said = guess.with(guess.enter("off_duty", 660, 840, 2_400, time))
+        assertEquals(listOf("off_duty", false, false), listOf(said.status, said.estimated, said.restGuessed))
+    }
+
+    @Test
+    fun `hours read while old positions wait do not carry a rest on`() = runBlocking {
+        self = """{"id":"p","kind":"device","roster":[{"driverProfileId":"r","name":"Lee"}]}"""
+        val cab = cab()
+        cab.sync()
+        assertEquals("off_duty", cab.state.value.hours.single().status)
+        cab.reporter.record(35.1, -90.0, time.minusSeconds(60))
+        cab.sync()
+        assertEquals("off_duty", cab.state.value.hours.single().status)
+        time = time.plusSeconds(600)
+        cab.sync()
+        assertNull(cab.state.value.hours.single().status)
+    }
+
+    @Test
     fun `a rest under way keeps its beginning, and one in doubt starts anew`() {
         val began = "2026-12-23T13:00:00Z"
-        val rest = HoursLeft("d", "Dale", 180, 240, 1_800, "off_duty", began, null, time.stamp())
+        val rest = HoursLeft("d", "Dale", 180, 240, 1_800, "off_duty", began, null, time.stamp(), false)
         fun HoursLeft.since(status: String, drive: Long, shift: Long, cycle: Long) = enter(status, drive, shift, cycle, time).hours.restingSince.orNull()
         assertEquals(began, rest.since("off_duty", 660, 840, 1_800))
         assertEquals("2026-12-23T12:00:00Z", rest.copy(restingSince = "2026-12-23T12:00:00Z").since("off_duty", 660, 840, 1_800))

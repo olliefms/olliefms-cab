@@ -234,6 +234,8 @@ class CabService : Service() {
 
     private fun seen() {
         sees = true
+        // At once: with the battery exemption just given, the waking set before it could come many minutes late.
+        Restart.watch(this, following = true)
         getSystemService(NotificationManager::class.java).cancel(OPEN)
     }
 
