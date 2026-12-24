@@ -369,9 +369,9 @@ class Cab(
 
     private suspend fun ownTrips() = client.trips.list(status = listOf("dispatched", "in_transit")).items
 
-    // Now and then with nothing new too: a trip that ended stops asking after some days.
+    // Now and then with nothing new too: a trip that ended has no version, and may be confirmed elsewhere.
     private suspend fun readNews(version: String?) {
-        if (version != null && version == newsOf && Duration.between(newsAt, now()).abs() < NEWS_LAST) return
+        if (version != null && version == newsOf && Duration.between(newsAt, now()).abs() < if (known.unconfirmed.any { it.what in ENDS }) ENDS_LAST else NEWS_LAST) return
         val read = part(null) { client.me.tripChanges(ONCE).items } ?: return
         save(known.copy(unconfirmed = read))
         newsOf = version
@@ -529,6 +529,7 @@ class Cab(
 private val NO_RETRY = RequestOptions(retry = RetryPolicy.NONE)
 private val TIPS_LAST: Duration = Duration.ofMinutes(5)
 private val NEWS_LAST: Duration = Duration.ofHours(1)
+private val ENDS_LAST: Duration = Duration.ofMinutes(5)
 // Less than the usual turn, so that one a little early does not put it off for another.
 private val HEALTH_LAST: Duration = Duration.ofMinutes(4)
 private val BOOK_LAST: Duration = Duration.ofMinutes(15)

@@ -25,6 +25,14 @@ class TripNewsTest {
             Changed("Tolliver Foods, appointment", "3:30 PM", "Thu 8:00 AM to Thu 10:00 AM"),
             one(change("appointment", time("2026-12-23T15:30:00-06:00"), time("2026-12-24T08:00:00-05:00", "2026-12-24T10:00:00-05:00", "America/New_York"))),
         )
+        // Alike but for how it is booked, the clock, or what does not fit.
+        val eight = "2026-12-24T08:00:00-06:00"
+        assertEquals(Changed("Tolliver Foods, appointment", "To be scheduled, Thu 8:00 AM", "Thu 8:00 AM"), one(change("appointment", time(eight, kind = "to_schedule"), time(eight))))
+        assertEquals(
+            Changed("Tolliver Foods, appointment", "Thu 8:00 AM CST", "Thu 8:00 AM EST"),
+            one(change("appointment", time(eight), time("2026-12-24T08:00:00-05:00", zone = "America/New_York"))),
+        )
+        assertEquals(Changed("Driver notes", null, "Long"), one(change("trip_notes", text("Long"), text("Long"), stop = null)))
         assertEquals("Not set", one(change("appointment", time(null), time(null, kind = "fcfs"))).was)
         assertEquals("FCFS", one(change("appointment", time(null), time(null, kind = "fcfs"))).now)
         // A zone the server does not know any more: the time's own offset.
@@ -53,7 +61,19 @@ class TripNewsTest {
         assertEquals(listOf(1, 1), state(item("changed", truck), item("changed", change("truck", text("99"), text("102"), stop = null), driver = "Ana Ruiz")).map { it.drivers.size })
         assertEquals(listOf("Trip 4471 canceled"), state(item("cancelled")).map { it.title })
         // Nothing to show is nothing to say yes to.
-        assertEquals(emptyList(), state(item("changed")))
+        assertEquals(emptyList(), state(item("changed"), item("something_new")))
+    }
+
+    @Test
+    fun `a button says whose it is unless only one driver can press it`() {
+        val gone = item("cancelled")
+        val mate = item("cancelled", driver = "Dora Harris")
+        fun names(items: List<TripToConfirm>, vararg seated: String) =
+            CabState(TabletSelf(roster = seated.map { TabletSelf.Seated(it, it) }), unconfirmed = items).news(now).flatMap { n -> n.drivers.map(n::sayer) }
+        assertEquals(listOf(null), names(listOf(gone), "Dale Harris"))
+        assertEquals(listOf("D. Harris"), names(listOf(gone), "Ana Ruiz"))
+        assertEquals(listOf("D. Harris"), names(listOf(gone), "Dale Harris", "Ana Ruiz"))
+        assertEquals(listOf("Dale Harris", "Dora Harris"), names(listOf(gone, mate), "Dale Harris"))
     }
 
     @Test

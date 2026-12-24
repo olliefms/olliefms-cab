@@ -2,6 +2,9 @@ package org.olliefms.cab.core
 
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import org.olliefms.sdk.models.TripChange
 import org.olliefms.sdk.models.TripChangeValue
 import org.olliefms.sdk.models.TripChangeValueAppointmentKindValues
@@ -22,16 +25,31 @@ data class TripNews(
     val drivers: List<TripToConfirmDriver>,
     /** What confirming covers: a change made after it waits by itself. */
     val version: Long,
-)
+    /** The driver nobody can be mistaken for: alone in the truck, and on the trip. */
+    val alone: String? = null,
+) {
+    /** The name to put on a driver's button; null when it can only be theirs. */
+    fun sayer(driver: TripToConfirmDriver): String? = when {
+        driver.id == alone -> null
+        // Two who share a last name and an initial.
+        drivers.any { it.id != driver.id && shortName(it.name) == shortName(driver.name) } -> driver.name
+        else -> shortName(driver.name)
+    }
+}
 
 /** What waits for a driver to confirm. */
 fun CabState.news(now: Instant): List<TripNews> = unconfirmed
-    // Changed with nothing said of how: this tablet may not read it, so nobody can say here that they know.
-    .filterNot { it.what == TripToConfirmWhatValues.CHANGED && it.changes.isEmpty() }
+    // Changed with nothing said of how, or in a way this version does not know: nobody can say here that they know.
+    .filterNot { it.changes.isEmpty() && it.what !in ENDS }
     .groupBy { listOf(it.tripId, it.version, it.what, it.changes) }.values
     .map { same ->
-        same.first().run { TripNews(tripId, "Trip $tripNumber ${became(what)}", changes.map { it.shown(now) }, same.map { it.driver }, version) }
+        same.first().run { TripNews(tripId, "Trip $tripNumber ${became(what)}", changes.map { it.shown(now) }, same.map { it.driver }, version, alone(tripId)) }
     }
+
+private fun CabState.alone(tripId: String): String? = self.roster.singleOrNull()?.driverProfileId
+    ?.takeIf { id -> unconfirmed.none { it.tripId == tripId && it.driver.id != id } && trips.none { it.id == tripId && it.drivers.size > 1 } }
+
+internal val ENDS = setOf(TripToConfirmWhatValues.TAKEN_BACK, TripToConfirmWhatValues.CANCELLED, TripToConfirmWhatValues.TONU, TripToConfirmWhatValues.REASSIGNED)
 
 private const val UNSET = "Not set"
 
@@ -57,7 +75,15 @@ private fun TripChange.shown(at: Instant): Changed {
                 else -> "$stop, ${plain(what).lowercase()}"
             },
             was.said(what, at), now.said(what, at),
-        )
+        ).let {
+            when {
+                it.was != it.now -> it
+                // The same hour on another clock.
+                what == TripChangeWhatValues.APPOINTMENT && was?.timezone != now?.timezone -> it.copy(was = it.was + was.zone(), now = it.now + now.zone())
+                // Different past what fits here: only how it is now.
+                else -> it.copy(was = null)
+            }
+        }
     }
 }
 
@@ -70,10 +96,20 @@ private fun TripChangeValue?.said(what: String, at: Instant): String = when {
 
 /** Each side on the clock it was booked on: a stop moved to another time zone had its old time on the old one. */
 private fun TripChangeValue.times(at: Instant): String {
-    val fcfs = appointmentKind == TripChangeValueAppointmentKindValues.FCFS
-    val from = start?.instant() ?: return if (fcfs) "FCFS" else UNSET
+    val kind = when (appointmentKind) {
+        TripChangeValueAppointmentKindValues.FCFS -> "FCFS"
+        TripChangeValueAppointmentKindValues.TO_SCHEDULE -> "To be scheduled"
+        else -> null
+    }
+    val from = start?.instant() ?: return kind ?: UNSET
     val zone = timezone ?: OffsetDateTime.parse(start).offset.id
-    return (if (fcfs) "FCFS, " else "") + window(from, end?.instant(), zone, at)
+    return listOfNotNull(kind, window(from, end?.instant(), zone, at)).joinToString(", ")
+}
+
+/** " EST" */
+private fun TripChangeValue?.zone(): String {
+    val at = this?.start?.instant() ?: return ""
+    return runCatching { " " + DateTimeFormatter.ofPattern("zzz", Locale.US).format(at.atZone(ZoneId.of(timezone))) }.getOrDefault("")
 }
 
 /** "live_unload" to "Live unload" */

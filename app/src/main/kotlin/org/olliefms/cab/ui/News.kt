@@ -20,11 +20,10 @@ import androidx.compose.ui.unit.dp
 import org.olliefms.cab.core.Action
 import org.olliefms.cab.core.Changed
 import org.olliefms.cab.core.TripNews
-import org.olliefms.cab.core.shortName
 
-/** What changed on a trip, the old beside the new, for each driver to say they know. In a [team] each button says whose it is. */
+/** What changed on a trip, the old beside the new, for each driver to say they know. */
 @Composable
-fun NewsPage(news: TripNews, team: Boolean, doing: Doing, close: () -> Unit) {
+fun NewsPage(news: TripNews, doing: Doing, close: () -> Unit) {
     val narrow = LocalNarrow.current
     key(news) {
         // It can take the place of another under the finger, and nobody has read it by then.
@@ -38,7 +37,7 @@ fun NewsPage(news: TripNews, team: Boolean, doing: Doing, close: () -> Unit) {
             val several = news.drivers.size > 1
             val known: @Composable (Modifier) -> Unit = { each ->
                 news.drivers.forEach { driver ->
-                    Press(if (team) "Got it, ${shortName(driver.name)}" else "Got it", {
+                    Press(news.sayer(driver)?.let { "Got it, $it" } ?: "Got it", {
                         if (SystemClock.uptimeMillis() - shown >= READ) doing.act(Action.Confirm(news.tripId, driver.id, news.version), "Confirmed")
                     }, each, if (narrow && several) 84.dp else 104.dp, if (several) size else 36, main = true)
                 }

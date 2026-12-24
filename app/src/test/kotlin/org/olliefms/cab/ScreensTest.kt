@@ -737,7 +737,7 @@ class ScreensTest {
             TripChange("stop_added", "5", "Bluff City Fuel", "fuel", null, TripChangeValue("West Memphis, AR", null, null, "America/Chicago", null)),
             TripChange("trip_notes", null, null, null, null, text("Use the north gate. The south gate is closed until Friday for paving, and trucks are turned around there.")),
         )
-        return state().copy(unconfirmed = listOf("Dale Harris", "Ana Ruiz").take(if (team) 2 else 1).map { TripToConfirm("t", "4471", TripToConfirmDriver(it, it), 3, "changed", "2026-12-23T17:00:00Z", changes) })
+        return state().copy(unconfirmed = listOf("Dale Harris", "Ana Ruiz").take(if (team) 2 else 1).map { TripToConfirm("t", "4471", TripToConfirmDriver(if (it == "Dale Harris") "d" else it, it), 3, "changed", "2026-12-23T17:00:00Z", changes) })
     }
 
     private fun changed(name: String, team: Boolean, button: String) {
@@ -751,7 +751,7 @@ class ScreensTest {
         picture(name)
         SystemClock.sleep(1_000)
         compose.onNodeWithText(button).performClick()
-        assertEquals(listOf<Any>(Action.Confirm("t", if (team) "Ana Ruiz" else "Dale Harris", 3)), did.toList())
+        assertEquals(listOf<Any>(Action.Confirm("t", if (team) "Ana Ruiz" else "d", 3)), did.toList())
         compose.onNodeWithText("Close").performClick()
         compose.onNodeWithText("See").assertExists()
     }

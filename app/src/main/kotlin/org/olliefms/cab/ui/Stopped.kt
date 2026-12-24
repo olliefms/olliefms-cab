@@ -125,7 +125,7 @@ fun StoppedScreen(state: CabState, now: Instant, doing: Doing, notice: (@Composa
             Box(Modifier.weight(1f)) {
                 val trip = state.now
                 when {
-                    reading && news.isNotEmpty() -> NewsPage(news.first(), state.self.roster.size > 1 || state.unconfirmed.distinctBy { it.driver.id }.size > 1, doing) { reading = false }
+                    reading && news.isNotEmpty() -> NewsPage(news.first(), doing) { reading = false }
                     tab == null -> Unit
                     tab == Tab.TRAILER -> TrailerPage(state, doing)
                     tab == Tab.HOURS -> HoursPage(state, now, doing)

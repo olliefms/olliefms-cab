@@ -35,11 +35,14 @@ class Restart : BroadcastReceiver() {
         private const val SOON = 3 * 60_000L
         private const val EVERY = AlarmManager.INTERVAL_FIFTEEN_MINUTES
 
-        /** Puts off the waking that sees whether the service still runs: 3 minutes on power, 15 on battery. */
+        /**
+         * Puts off the waking that sees whether the service still runs, by 15 minutes, or by 3 for a service that
+         * follows the truck on power. Only that one may keep putting it off: the waking also asks the driver to open the app.
+         */
         @SuppressLint("MissingPermission") // The battery exemption stands in for it, and is asked about first.
-        fun watch(context: Context) {
+        fun watch(context: Context, following: Boolean = false) {
             val alarms = context.getSystemService(AlarmManager::class.java)
-            val at = SystemClock.elapsedRealtime() + if (powered(context)) SOON else EVERY
+            val at = SystemClock.elapsedRealtime() + if (following && powered(context)) SOON else EVERY
             // To the minute only with the battery exemption, which the app asks for. Else Android may take 10 more.
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()) {
                 try {

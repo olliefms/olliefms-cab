@@ -129,6 +129,7 @@ adb shell dumpsys deviceidle whitelist +$CAB >/dev/null
 adb shell am start -W -n $CAB/.MainActivity
 arrives 30 || fail "location did not start"
 
+# No proof by itself: opened after the update, the app starts location too. The next part is.
 say "Updating it while it is open, and is opened again in the middle"
 for n in 1 2 3; do
   adb logcat -c
@@ -146,19 +147,17 @@ done
 
 say "Ended with nobody told, as when an update's message is lost"
 adb root || true
+for _ in $(seq 15); do [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" = 0 ] && break; sleep 2; done
+[ "$(adb shell id -u | tr -d '\r')" = 0 ] || fail "only root can end it, and this virtual tablet has none"
+adb shell input keyevent KEYCODE_HOME
+# The service has to have run for a moment, to have set the alarm.
+sleep 10
+adb logcat -c
+adb shell am stopservice -n $CAB/.CabService
+adb shell kill -9 "$(adb shell pidof $CAB | tr -d '\r')"
 sleep 3
-adb wait-for-device
-if [ "$(adb shell id -u | tr -d '\r')" = 0 ]; then
-  adb shell input keyevent KEYCODE_HOME
-  # The service has to have run for a moment, to have set the alarm.
-  sleep 10
-  adb logcat -c
-  adb shell am stopservice -n $CAB/.CabService
-  adb shell kill -9 "$(adb shell pidof $CAB | tr -d '\r')"
-  sleep 3
-  if running; then fail "it was not ended, so this proves nothing"; fi
-  arrives 120 || fail "nothing started location again"
-  adb logcat -d -s Cab:I | grep "Starting location again" || fail "something else started it"
-fi
+if running; then fail "it was not ended, so this proves nothing"; fi
+arrives 120 || fail "nothing started location again"
+adb logcat -d -s Cab:I | grep "Starting location again: $CAB.WATCH" || fail "something else started it"
 
 say "All held"
