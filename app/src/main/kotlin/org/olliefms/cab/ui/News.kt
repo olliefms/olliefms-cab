@@ -22,9 +22,9 @@ import org.olliefms.cab.core.Changed
 import org.olliefms.cab.core.TripNews
 import org.olliefms.cab.core.shortName
 
-/** What changed on a trip, the old beside the new, for each driver to say they know. */
+/** What changed on a trip, the old beside the new, for each driver to say they know. In a [team] each button says whose it is. */
 @Composable
-fun NewsPage(news: TripNews, doing: Doing, close: () -> Unit) {
+fun NewsPage(news: TripNews, team: Boolean, doing: Doing, close: () -> Unit) {
     val narrow = LocalNarrow.current
     key(news) {
         // It can take the place of another under the finger, and nobody has read it by then.
@@ -35,15 +35,15 @@ fun NewsPage(news: TripNews, doing: Doing, close: () -> Unit) {
                 news.changes.forEach { Line(it, narrow) }
             }
             val size = if (narrow) 24 else 30
-            val team = news.drivers.size > 1
+            val several = news.drivers.size > 1
             val known: @Composable (Modifier) -> Unit = { each ->
                 news.drivers.forEach { driver ->
                     Press(if (team) "Got it, ${shortName(driver.name)}" else "Got it", {
                         if (SystemClock.uptimeMillis() - shown >= READ) doing.act(Action.Confirm(news.tripId, driver.id, news.version), "Confirmed")
-                    }, each, if (narrow && team) 84.dp else 104.dp, if (team) size else 36, main = true)
+                    }, each, if (narrow && several) 84.dp else 104.dp, if (several) size else 36, main = true)
                 }
             }
-            if (narrow && team) {
+            if (narrow && several) {
                 known(Modifier.fillMaxWidth())
                 Press("Close", close, Modifier.fillMaxWidth(), 60.dp, 24)
             } else Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {

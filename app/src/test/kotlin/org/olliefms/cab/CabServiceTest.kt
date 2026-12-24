@@ -1,6 +1,7 @@
 package org.olliefms.cab
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
@@ -167,5 +168,18 @@ class CabServiceTest {
         assertEquals(null, shadowOf(app).nextStartedService)
         Restart().onReceive(app as Context, Intent(Intent.ACTION_BOOT_COMPLETED))
         assertEquals(CabService::class.java.name, shadowOf(app).nextStartedService?.component?.className)
+    }
+
+    @Test
+    fun `wakings stand ready to start it again, sooner on power`() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        app.use(cab)
+        val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
+        fun minutes() = alarms.scheduledAlarms.map { (it.triggerAtMs - SystemClock.elapsedRealtime()) / 60_000 }.sorted()
+        Restart().onReceive(app as Context, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertEquals(listOf(3L, 15L), minutes())
+        app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_PLUGGED, 0))
+        Restart.watch(app)
+        assertEquals(listOf(15L, 15L), minutes())
     }
 }

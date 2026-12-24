@@ -124,4 +124,41 @@ for _ in $(seq 120); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | 
 arrives 90 || fail "location did not start after a restart"
 granted ACCESS_BACKGROUND_LOCATION || fail "the permission was lost in a restart"
 
+# As on a tablet where somebody allowed it, for what follows needs it.
+adb shell dumpsys deviceidle whitelist +$CAB >/dev/null
+adb shell am start -W -n $CAB/.MainActivity
+arrives 30 || fail "location did not start"
+
+say "Updating it while it is open, and is opened again in the middle"
+for n in 1 2 3; do
+  adb logcat -c
+  # On the tablet itself, where nothing slows it down. It ends when the update does.
+  adb shell 'touch /data/local/tmp/updating; while [ -e /data/local/tmp/updating ]; do am start -n '$CAB'/.MainActivity >/dev/null 2>&1; done' &
+  again=$!
+  sleep 1
+  adb install -r $APK/debug/app-debug.apk
+  adb shell rm -f /data/local/tmp/updating
+  wait $again || true
+  adb shell input keyevent KEYCODE_HOME
+  adb logcat -d | grep -E "INVALID START|Starting location again|pkg removed" | cut -c1-200 || true
+  arrives 120 || fail "location did not start again after update $n"
+done
+
+say "Ended with nobody told, as when an update's message is lost"
+adb root || true
+sleep 3
+adb wait-for-device
+if [ "$(adb shell id -u | tr -d '\r')" = 0 ]; then
+  adb shell input keyevent KEYCODE_HOME
+  # The service has to have run for a moment, to have set the alarm.
+  sleep 10
+  adb logcat -c
+  adb shell am stopservice -n $CAB/.CabService
+  adb shell kill -9 "$(adb shell pidof $CAB | tr -d '\r')"
+  sleep 3
+  if running; then fail "it was not ended, so this proves nothing"; fi
+  arrives 120 || fail "nothing started location again"
+  adb logcat -d -s Cab:I | grep "Starting location again" || fail "something else started it"
+fi
+
 say "All held"

@@ -131,6 +131,13 @@ class CabService : Service() {
             }
         }
         scope.launch { app.onScreen.collect { sense() } }
+        // While this runs, the waking that would start it again stays ahead.
+        scope.launch {
+            while (true) {
+                Restart.watch(this@CabService)
+                delay(60.seconds)
+            }
+        }
         scope.launch {
             while (true) {
                 refresh()
