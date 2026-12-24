@@ -230,7 +230,7 @@ class ScreensTest {
         // One that cannot be used leaves the main colour, as from a server without palettes.
         val main = TabletSelf.Brand("Ridgeway Freight", "#1f3f8f")
         assertEquals(palette(true, main), palette(true, main.copy(palette = TabletSelf.Palette())))
-        assertEquals(Day.back to Color(0xFF1F3F8F), palette(true, main).let { it.back to it.mark })
+        assertEquals(listOf(Day.back, Color(0xFF1F3F8F), Day.ink), palette(true, main).let { listOf(it.back, it.mark, it.navFine) })
     }
 
     @Test

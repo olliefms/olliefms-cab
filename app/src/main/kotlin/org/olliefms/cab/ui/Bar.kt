@@ -10,10 +10,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -26,17 +28,14 @@ import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.aboard
 import org.olliefms.cab.core.clock
 
-/** What to say about location and signal, the worst first. */
-@Composable
-private fun standing(state: CabState, truck: Truck) = LocalPalette.current.let { p ->
-    when {
-        !truck.on -> "Location off" to p.navWarn
-        !truck.located -> "No GPS" to p.navWarn
-        truck.paused -> "Location paused" to p.navWarn
-        state.shut != null -> (if (state.waiting > 0) "${state.shut}, ${state.waiting} to send" else state.shut.orEmpty()) to p.navWarn
-        !state.online -> (if (state.waiting > 0) "No signal, ${state.waiting} to send" else "No signal") to p.navWarn
-        else -> "Location on" to p.navFine
-    }
+/** What is wrong with location or signal, the worst first. Null when nothing is. */
+private fun wrong(state: CabState, truck: Truck): String? = when {
+    !truck.on -> "Location off"
+    !truck.located -> "No GPS"
+    truck.paused -> "Location paused"
+    state.shut != null -> if (state.waiting > 0) "${state.shut}, ${state.waiting} to send" else state.shut
+    !state.online -> if (state.waiting > 0) "No signal, ${state.waiting} to send" else "No signal"
+    else -> null
 }
 
 /**
@@ -49,23 +48,23 @@ fun Bar(state: CabState, truck: Truck, now: Instant, about: (() -> Unit)? = null
     val p = LocalPalette.current
     val tap = if (about == null) Modifier else Modifier.clickable(onClickLabel = "About", role = Role.Button, onClick = about)
     val aboard = listOf(state.aboard(), state.aboard(short = true))
-    val (text, color) = standing(state, truck)
+    val wrong = wrong(state, truck)
     if (LocalNarrow.current) {
         val names = !truck.driving && aboard.first().isNotEmpty()
-        val wrong = !truck.on || !truck.located || truck.paused || !state.online || state.shut != null
         // A colour of its own needs an edge below the words.
-        val edge = if (p.nav != p.back && (names || wrong)) 10.dp else 0.dp
+        val edge = if (p.nav != p.back && (names || wrong != null)) 10.dp else 0.dp
         Column(Modifier.fillMaxWidth().background(p.nav).then(tap).padding(horizontal = 26.dp).padding(bottom = edge)) {
             if (names) Fit(aboard, 18, Modifier.fillMaxWidth().padding(top = 10.dp), lines = 2)
-            if (wrong) Words(text, 22, Modifier.padding(top = 8.dp), color, FontWeight.Bold)
+            if (wrong != null) Words(wrong, 22, Modifier.padding(top = 8.dp), p.navWarn, FontWeight.Bold)
         }
         return
     }
     Row(Modifier.fillMaxWidth().height(64.dp).background(p.nav).then(tap).padding(horizontal = 28.dp), Arrangement.spacedBy(28.dp), Alignment.CenterVertically) {
         state.logo?.let { Logo(it, state.self.brand?.name.orEmpty()) }
         Fit(aboard, 22, Modifier.weight(1f))
-        // What is wrong stands out by more than its colour.
-        Words(text, 22, color = color, weight = if (color == p.navWarn) FontWeight.ExtraBold else FontWeight.SemiBold)
+        if (wrong == null) Words("Location on", 22, color = p.navFine, weight = FontWeight.SemiBold)
+        // A label of its own: among any company's colours it stands out by more than its own.
+        else Words(wrong, 22, Modifier.clip(RoundedCornerShape(10.dp)).background(p.navWarn).padding(horizontal = 12.dp, vertical = 5.dp), p.nav, FontWeight.Bold)
         Words(clock(now, ZoneId.systemDefault().id, now), 26, color = p.onNav)
     }
     Box(Modifier.fillMaxWidth().height(2.dp).background(p.line))
