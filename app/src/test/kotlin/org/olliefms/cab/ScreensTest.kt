@@ -76,6 +76,9 @@ import org.olliefms.sdk.models.PermitBook
 import org.olliefms.sdk.models.PermitBookItemsItem
 import org.olliefms.sdk.models.PermitBookItemsItemDocumentsItem
 import org.olliefms.sdk.models.PermitBookItemsItemHolder
+import org.olliefms.sdk.models.PermitBookLease
+import org.olliefms.sdk.models.PermitBookLeaseCarrier
+import org.olliefms.sdk.models.PermitBookLeaseDocumentsItem
 import org.olliefms.sdk.models.PermitBookMissingItem
 import org.olliefms.sdk.models.PermitBookMissingItemHolder
 import org.olliefms.sdk.models.Trip
@@ -129,7 +132,7 @@ class ScreensTest {
         ),
         timezone = "America/Chicago", appointmentKind = "appointment", serviceType = if (id == "2") "live_unload" else null, reference = if (id == "2") "88123" else null, appointmentStart = due, appointmentEnd = null, unscheduled = false, load = null, loadStop = null,
         notes = notes, eta = eta, actualArrival = arrived, actualDeparture = left, skipped = false, lateMinutes = null, dwellMinutes = null,
-        arrivalSource = null, departureSource = null, geofencePaused = false, runningLateMinutes = null, etaOpensAt = null,
+        arrivalSource = null, departureSource = null, geofencePaused = false, runningLateMinutes = null, arrivalGrace = null, etaOpensAt = null,
         facilityHours = null, appointmentRequired = null, facilityIssues = emptyList(),
     )
 
@@ -589,6 +592,8 @@ class ScreensTest {
         assertEquals("88", (did.single() as Action.Hook).trailer.unit)
     }
 
+    private val carrier = PermitBookLeaseCarrier("c", "Halden", "Halden Lines LLC", "654321", "123456", null, null, null, null)
+
     private fun paper(id: String, label: String, number: String?, states: List<String>, holder: String, expires: String?, vararg documents: String) = PermitBookItemsItem(
         id = id, kind = "permit", type = "other", label = label, number = number, issuer = null, jurisdictions = states,
         holder = PermitBookItemsItemHolder("truck", "tr", holder), tripId = null, validFrom = null, expiresOn = expires, status = "active",
@@ -605,6 +610,7 @@ class ScreensTest {
         kept["scan"] = picture
         kept["odd"] = File.createTempFile("odd", null).apply { writeText("not a picture") }
         val book = PermitBook(
+            PermitBookLease("l", "LS-77", "2026-01-01", null, carrier, listOf(PermitBookLeaseDocumentsItem("scan", "lease_statement", 1))),
             null, emptyList(), emptyList(),
             listOf(
                 paper("a", "Cab card", "IRP 5520", listOf("TN"), "Truck 1208", "2027-06-30", "scan", "odd", "lost"),
@@ -617,6 +623,10 @@ class ScreensTest {
         compose.onNodeWithText("Not on file: IFTA licence, Halden Trucking").assertExists()
         compose.onNodeWithText("Expires Dec 29, 2026").assertExists()
         picture(name)
+        compose.onNodeWithText("No. LS-77, Halden Lines LLC, USDOT 123456, MC 654321").assertExists()
+        press("Lease")
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Page 1").fetchSemanticsNodes().isNotEmpty() }
+        press("Back")
         press("Cab card")
         compose.onNodeWithText("Loading 1 page").assertExists()
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Page 1").fetchSemanticsNodes().isNotEmpty() }
@@ -632,7 +642,7 @@ class ScreensTest {
     fun `an open paper stays open when the tablet turns, and follows what the office changes`() {
         val narrow = mutableStateOf(false)
         val item = paper("a", "Cab card", null, emptyList(), "Truck 1208", null, "lost")
-        val s = mutableStateOf(state().copy(book = PermitBook(null, emptyList(), emptyList(), listOf(item), emptyList())))
+        val s = mutableStateOf(state().copy(book = PermitBook(null, null, emptyList(), emptyList(), listOf(item), emptyList())))
         show { CompositionLocalProvider(LocalNarrow provides narrow.value) { StoppedScreen(s.value, now, doing) } }
         press("Permits")
         press("Cab card")

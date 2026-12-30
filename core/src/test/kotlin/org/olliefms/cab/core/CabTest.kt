@@ -954,7 +954,7 @@ class CabTest {
     }
 
     @Test
-    fun `a permit book with holders and kinds this version has never heard of is still shown`() {
+    fun `a leased truck shows the lease and what the carrier holds`() {
         val book = OllieJson.decodeFromString(
             org.olliefms.sdk.models.PermitBook.serializer(),
             """{"truck":{"id":"t","unitNumber":"101"},"trailers":[],"drivers":[],
@@ -965,8 +965,14 @@ class CabTest {
             "documents":[{"id":"d1","type":"insurance","pages":2}]}],
             "missing":[{"kind":"lease","type":"lease_statement","label":"Lease, or statement of lease","holder":{"kind":"truck","id":"t","label":"Truck 101"}}]}""",
         )
-        assertEquals("No. 9, Halden Lines", book.items.single().about())
-        assertEquals(listOf(PaperPage("d1", 1), PaperPage("d1", 2)), book.pages())
+        val (lease, policy) = book.papers()
+        assertEquals("No. 77, Halden Lines, USDOT 2, MC 1", lease.about())
+        assertNull(lease.term(time, java.time.ZoneOffset.UTC))
+        assertEquals("Expires Dec 31, 2026" to true, lease.copy(expiresOn = "2026-12-31").term(time, java.time.ZoneOffset.UTC))
+        assertEquals("No. 9, Halden Lines", policy.about())
+        // The statement is kept for no signal too.
+        assertEquals(listOf(PaperPage("d2", 1), PaperPage("d1", 1), PaperPage("d1", 2)), book.pages())
+        assertEquals(book.items, book.copy(lease = null).papers())
         assertEquals("Lease, or statement of lease", book.missing.single().label)
     }
 }
