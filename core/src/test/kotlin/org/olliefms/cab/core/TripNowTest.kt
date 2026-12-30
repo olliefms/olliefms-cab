@@ -23,7 +23,7 @@ fun stop(id: String, position: Long, due: String? = null, arrived: String? = nul
         appointmentStart = due, appointmentEnd = null, unscheduled = false, load = null, loadStop = null, notes = null,
         eta = null, actualArrival = arrived, actualDeparture = left, skipped = skipped, lateMinutes = null,
         dwellMinutes = null, arrivalSource = null, departureSource = null, geofencePaused = false,
-        runningLateMinutes = null, etaOpensAt = null, facilityHours = null, appointmentRequired = null,
+        runningLateMinutes = null, arrivalGrace = null, etaOpensAt = null, facilityHours = null, appointmentRequired = null,
         facilityIssues = emptyList(),
     )
 

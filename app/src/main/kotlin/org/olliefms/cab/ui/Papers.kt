@@ -47,6 +47,7 @@ import kotlinx.coroutines.withContext
 import org.olliefms.cab.core.CabState
 import org.olliefms.cab.core.about
 import org.olliefms.cab.core.pages
+import org.olliefms.cab.core.papers
 import org.olliefms.cab.core.term
 import org.olliefms.sdk.models.PermitBookItemsItem
 
@@ -56,12 +57,13 @@ internal fun PapersPage(state: CabState, now: Instant, doing: Doing) {
     val p = LocalPalette.current
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     val book = state.book ?: return Words(state.shut ?: if (state.online) "Loading" else "No signal", 42)
-    book.items.firstOrNull { it.id == open }?.let { return Paper(it, state, doing) { open = null } }
+    val papers = book.papers()
+    papers.firstOrNull { it.id == open }?.let { return Paper(it, state, doing) { open = null } }
     Column(Modifier.fillMaxSize(), Arrangement.spacedBy(14.dp)) {
         Rest(14.dp) {
-            if (book.items.isEmpty() && book.missing.isEmpty()) Words("No permits", 42)
+            if (papers.isEmpty() && book.missing.isEmpty()) Words("No permits", 42)
             book.missing.forEach { Words("Not on file: ${it.label}, ${it.holder.label}", 24, color = p.warn, weight = FontWeight.Bold, lines = 2) }
-            book.items.forEach { item ->
+            papers.forEach { item ->
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.card)
                         .clickable(role = Role.Button) { open = item.id }.padding(20.dp, 14.dp),

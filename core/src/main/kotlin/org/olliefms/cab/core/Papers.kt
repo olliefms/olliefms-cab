@@ -20,13 +20,31 @@ import org.olliefms.sdk.OllieException
 import org.olliefms.sdk.OllieNetworkException
 import org.olliefms.sdk.models.PermitBook
 import org.olliefms.sdk.models.PermitBookItemsItem
+import org.olliefms.sdk.models.PermitBookItemsItemDocumentsItem
+import org.olliefms.sdk.models.PermitBookItemsItemHolder
+import org.olliefms.sdk.models.PermitBookLease
 
 /** One file of a paper: an image, or a PDF of any number of sheets. */
 data class PaperPage(val documentId: String, val page: Long) {
     internal val name = "$documentId-$page"
 }
 
-internal fun PermitBook.pages(): List<PaperPage> = items.flatMap { it.pages() }.distinct()
+/** Every paper to show: the lease to a carrier first, since an inspection asks whose authority the truck runs under. */
+fun PermitBook.papers(): List<PermitBookItemsItem> = listOfNotNull(lease?.paper()) + items
+
+private fun PermitBookLease.paper(): PermitBookItemsItem {
+    val who = listOfNotNull(carrier.legalName?.ifBlank { null } ?: carrier.name, carrier.dotNumber?.let { "USDOT $it" }, carrier.mcNumber?.let { "MC $it" }, number?.let { "No. $it" })
+    return PermitBookItemsItem(
+        id = id, kind = "lease", type = "lease", label = "Lease", number = null, issuer = null, jurisdictions = emptyList(),
+        holder = PermitBookItemsItemHolder("carrier", carrier.id, who.joinToString(", ")), tripId = null,
+        // The server sends a lease only once it has started, by the company's own day.
+        validFrom = null, expiresOn = endsOn,
+        // The statement is what an inspection asks for; the agreement may show pay.
+        status = "active", documents = documents.sortedBy { it.type != "lease_statement" }.map { PermitBookItemsItemDocumentsItem(it.id, it.type, it.pages) },
+    )
+}
+
+internal fun PermitBook.pages(): List<PaperPage> = papers().flatMap { it.pages() }.distinct()
 
 fun PermitBookItemsItem.pages(): List<PaperPage> = documents.flatMap { d -> (1..d.pages).map { PaperPage(d.id, it) } }
 
