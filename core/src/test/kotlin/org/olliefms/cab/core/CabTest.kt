@@ -952,4 +952,21 @@ class CabTest {
     fun `the secret stays out of logs`() {
         assertFalse("s3cret" in PairedTablet("https://a.com", "dev", "Cab", "s3cret").toString())
     }
+
+    @Test
+    fun `a permit book with holders and kinds this version has never heard of is still shown`() {
+        val book = OllieJson.decodeFromString(
+            org.olliefms.sdk.models.PermitBook.serializer(),
+            """{"truck":{"id":"t","unitNumber":"101"},"trailers":[],"drivers":[],
+            "lease":{"id":"l","number":"77","startsOn":"2026-01-01","endsOn":null,"carrier":{"id":"c","name":"Halden Lines","legalName":null,"mcNumber":"1",
+            "dotNumber":"2","scac":null,"address":null,"phone":null,"email":null},"documents":[{"id":"d2","type":"lease_statement","pages":1}]},
+            "items":[{"id":"i","kind":"insurance","type":"auto_liability","label":"Auto liability","number":"9","issuer":null,"jurisdictions":[],
+            "holder":{"kind":"carrier","id":"c","label":"Halden Lines"},"tripId":null,"validFrom":null,"expiresOn":null,"status":"active",
+            "documents":[{"id":"d1","type":"insurance","pages":2}]}],
+            "missing":[{"kind":"lease","type":"lease_statement","label":"Lease, or statement of lease","holder":{"kind":"truck","id":"t","label":"Truck 101"}}]}""",
+        )
+        assertEquals("No. 9, Halden Lines", book.items.single().about())
+        assertEquals(listOf(PaperPage("d1", 1), PaperPage("d1", 2)), book.pages())
+        assertEquals("Lease, or statement of lease", book.missing.single().label)
+    }
 }
