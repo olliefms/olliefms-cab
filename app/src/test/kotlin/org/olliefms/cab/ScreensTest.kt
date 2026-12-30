@@ -623,7 +623,7 @@ class ScreensTest {
         compose.onNodeWithText("Not on file: IFTA licence, Halden Trucking").assertExists()
         compose.onNodeWithText("Expires Dec 29, 2026").assertExists()
         picture(name)
-        compose.onNodeWithText("No. LS-77, Halden Lines LLC, USDOT 123456, MC 654321").assertExists()
+        compose.onNodeWithText("Halden Lines LLC, USDOT 123456, MC 654321, No. LS-77").assertExists()
         press("Lease")
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Page 1").fetchSemanticsNodes().isNotEmpty() }
         press("Back")

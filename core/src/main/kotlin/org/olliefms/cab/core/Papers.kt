@@ -33,11 +33,14 @@ data class PaperPage(val documentId: String, val page: Long) {
 fun PermitBook.papers(): List<PermitBookItemsItem> = listOfNotNull(lease?.paper()) + items
 
 private fun PermitBookLease.paper(): PermitBookItemsItem {
-    val who = listOfNotNull(carrier.legalName?.ifBlank { null } ?: carrier.name, carrier.dotNumber?.let { "USDOT $it" }, carrier.mcNumber?.let { "MC $it" })
+    val who = listOfNotNull(carrier.legalName?.ifBlank { null } ?: carrier.name, carrier.dotNumber?.let { "USDOT $it" }, carrier.mcNumber?.let { "MC $it" }, number?.let { "No. $it" })
     return PermitBookItemsItem(
-        id = id, kind = "lease", type = "lease", label = "Lease", number = number, issuer = null, jurisdictions = emptyList(),
-        holder = PermitBookItemsItemHolder("carrier", carrier.id, who.joinToString(", ")), tripId = null, validFrom = startsOn, expiresOn = endsOn,
-        status = "active", documents = documents.map { PermitBookItemsItemDocumentsItem(it.id, it.type, it.pages) },
+        id = id, kind = "lease", type = "lease", label = "Lease", number = null, issuer = null, jurisdictions = emptyList(),
+        holder = PermitBookItemsItemHolder("carrier", carrier.id, who.joinToString(", ")), tripId = null,
+        // The server sends a lease only once it has started, by the company's own day.
+        validFrom = null, expiresOn = endsOn,
+        // The statement is what an inspection asks for; the agreement may show pay.
+        status = "active", documents = documents.sortedBy { it.type != "lease_statement" }.map { PermitBookItemsItemDocumentsItem(it.id, it.type, it.pages) },
     )
 }
 

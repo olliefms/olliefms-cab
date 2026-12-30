@@ -91,7 +91,7 @@ class CabTest {
                             .setBody("""{"type":"https://olliefms.org/problems/not-found","title":"Not found","status":404}""")
                         else json("""{"items":[]}""").also { news = "" }
                     }
-                    path == "/v1/me/permit-book" -> json("""{"truck":null,"trailers":[],"drivers":[],"missing":[],"items":[${papers.joinToString { """{"id":"i$it","kind":"permit",
+                    path == "/v1/me/permit-book" -> json("""{"truck":null,"trailers":[],"drivers":[],"missing":[],"lease":$lease,"items":[${papers.joinToString { """{"id":"i$it","kind":"permit",
                         "type":"oversize","label":"Oversize","number":"88","issuer":null,"jurisdictions":["TX","OK"],"holder":{"kind":"truck","id":"tr","label":"Truck 1208"},
                         "tripId":null,"validFrom":null,"expiresOn":"2026-12-30","status":"active","documents":[{"id":"$it","type":"permit","pages":2}]}""" }}]}""")
                     path.startsWith("/v1/me/permit-book/documents/") -> {
@@ -137,6 +137,7 @@ class CabTest {
     private var tipReads = 0
     private var hoursSlow = false
     private var papers = listOf<String>()
+    private var lease = "null"
     private val pagesRead = java.util.concurrent.CopyOnWriteArrayList<String>()
     private fun equipment() = """{"truck":null,"trailers":[${office.joinToString { """{"id":"id$it","unitNumber":"$it","plate":null,"plateState":null,
         "vin":null,"inspectionDueOn":null,"registrationExpiresOn":null,"outOfService":false,"outOfServiceReason":null,"type":"dry_van"}""" }}]}"""
@@ -954,25 +955,41 @@ class CabTest {
     }
 
     @Test
+    fun `keeps the statement of lease for no signal`() = runBlocking {
+        lease = """{"id":"l","number":null,"startsOn":"2026-01-01","endsOn":null,"carrier":{"id":"c","name":"Halden"},"documents":[{"id":"statement","type":"lease_statement","pages":1}]}"""
+        val cab = cab()
+        cab.sync()
+        assertEquals(1, cab.state.value.papersMissing)
+        cab.fetchPapers()
+        down = true
+        val again = cab()
+        again.load()
+        again.sync()
+        val paper = again.state.value.book!!.papers().single()
+        assertEquals("Halden", paper.about())
+        assertEquals("%PDF- /v1/me/permit-book/documents/statement/pages/1", again.paper(paper.pages().single())!!.readText())
+    }
+
+    @Test
     fun `a leased truck shows the lease and what the carrier holds`() {
         val book = OllieJson.decodeFromString(
             org.olliefms.sdk.models.PermitBook.serializer(),
             """{"truck":{"id":"t","unitNumber":"101"},"trailers":[],"drivers":[],
-            "lease":{"id":"l","number":"77","startsOn":"2026-01-01","endsOn":null,"carrier":{"id":"c","name":"Halden Lines","legalName":null,"mcNumber":"1",
-            "dotNumber":"2","scac":null,"address":null,"phone":null,"email":null},"documents":[{"id":"d2","type":"lease_statement","pages":1}]},
+            "lease":{"id":"l","number":"77","startsOn":"2027-06-01","endsOn":null,"carrier":{"id":"c","name":"Halden Lines","legalName":null,"mcNumber":"1",
+            "dotNumber":"2","scac":null,"address":null,"phone":null,"email":null},"documents":[{"id":"d0","type":"lease_agreement","pages":1},{"id":"d2","type":"lease_statement","pages":1}]},
             "items":[{"id":"i","kind":"insurance","type":"auto_liability","label":"Auto liability","number":"9","issuer":null,"jurisdictions":[],
             "holder":{"kind":"carrier","id":"c","label":"Halden Lines"},"tripId":null,"validFrom":null,"expiresOn":null,"status":"active",
             "documents":[{"id":"d1","type":"insurance","pages":2}]}],
-            "missing":[{"kind":"lease","type":"lease_statement","label":"Lease, or statement of lease","holder":{"kind":"truck","id":"t","label":"Truck 101"}}]}""",
+            "missing":[]}""",
         )
         val (lease, policy) = book.papers()
-        assertEquals("No. 77, Halden Lines, USDOT 2, MC 1", lease.about())
+        assertEquals("Halden Lines, USDOT 2, MC 1, No. 77", lease.about())
+        // On the tablet it may still be the day before the lease starts.
         assertNull(lease.term(time, java.time.ZoneOffset.UTC))
         assertEquals("Expires Dec 31, 2026" to true, lease.copy(expiresOn = "2026-12-31").term(time, java.time.ZoneOffset.UTC))
         assertEquals("No. 9, Halden Lines", policy.about())
-        // The statement is kept for no signal too.
-        assertEquals(listOf(PaperPage("d2", 1), PaperPage("d1", 1), PaperPage("d1", 2)), book.pages())
+        // The statement comes before the agreement, whatever order they were uploaded in.
+        assertEquals(listOf(PaperPage("d2", 1), PaperPage("d0", 1), PaperPage("d1", 1), PaperPage("d1", 2)), book.pages())
         assertEquals(book.items, book.copy(lease = null).papers())
-        assertEquals("Lease, or statement of lease", book.missing.single().label)
     }
 }
